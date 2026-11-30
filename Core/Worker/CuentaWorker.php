@@ -27,10 +27,20 @@ use FacturaScripts\Dinamic\Model\Cuenta;
 /**
  * Recalcula el debe, el haber y el saldo de una cuenta a partir de sus cuentas hijas y subcuentas.
  *
+ * Antes de recalcular marca como realizados el resto de eventos pendientes de la misma cuenta,
+ * porque el recálculo ya los cubre.
+ *
  * @author Daniel Fernández Giménez <contacto@danielfg.es>
  */
 class CuentaWorker extends WorkerClass
 {
+    /**
+     * Recalcula los totales de la cuenta padre (si el evento es de una subcuenta o de una cuenta hija).
+     *
+     * @param WorkEvent $event
+     *
+     * @return bool
+     */
     public function run(WorkEvent $event): bool
     {
         // cargamos la cuenta
@@ -41,6 +51,14 @@ class CuentaWorker extends WorkerClass
         if (false === $cuenta->load($id)) {
             return $this->done();
         }
+
+        // el recálculo suma todas las cuentas hijas y subcuentas, así que cubre los demás eventos pendientes de esta cuenta
+        $this->mergePendingEvents($event, [
+            'Model.Cuenta.Delete',
+            'Model.Cuenta.Update',
+            'Model.Subcuenta.Delete',
+            'Model.Subcuenta.Update',
+        ], ['parent_idcuenta', 'idcuenta']);
 
         // calculamos el debe y haber
         $debe = 0.0;
