@@ -35,6 +35,7 @@ use FacturaScripts\Core\Model\CodeModel;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\AssetManager;
+use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\CodigoPostal;
 use FacturaScripts\Dinamic\Model\Producto;
 use FacturaScripts\Dinamic\Model\ProductoProveedor;
@@ -225,6 +226,9 @@ abstract class PurchasesController extends PanelController
         AssetManager::addCss($route . '/Dinamic/Assets/CSS/TooltipWarning.css');
         AssetManager::addJs($route . '/Dinamic/Assets/JS/CheckDuplicatedNumProveedor.js');
 
+        // sugerencias del campo ciudad
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/DocumentCitySearch.js');
+
         PurchasesHeaderHTML::assets();
         PurchasesLineHTML::assets();
         PurchasesFooterHTML::assets();
@@ -357,6 +361,9 @@ abstract class PurchasesController extends PanelController
 
             case 'find-supplier':
                 return $this->findSupplierAction();
+
+            case 'find-city':
+                return $this->findCityAction();
 
             case 'find-product':
                 return $this->findProductAction();
@@ -647,6 +654,17 @@ abstract class PurchasesController extends PanelController
         );
         $this->exportManager->addBusinessDocPage($this->views[static::MAIN_VIEW_NAME]->model);
         $this->exportManager->show($this->response);
+    }
+
+    /**
+     * Devuelve las ciudades que coinciden con el texto indicado,
+     * para sugerirlas en el campo ciudad del documento.
+     */
+    protected function findCityAction(): bool
+    {
+        $this->setTemplate(false);
+        $this->response->json(Ciudad::findNames((string)$this->request->queryOrInput('query', '')));
+        return false;
     }
 
     protected function findSupplierAction(): bool

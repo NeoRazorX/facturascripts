@@ -31,6 +31,7 @@ use FacturaScripts\Core\Model\Base\SalesDocumentLine;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\AssetManager;
+use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\Cliente;
 use FacturaScripts\Dinamic\Model\CodigoPostal;
 use FacturaScripts\Dinamic\Model\RoleAccess;
@@ -156,6 +157,9 @@ abstract class SalesController extends PanelController
         AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
         AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
 
+        // sugerencias del campo ciudad
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/DocumentCitySearch.js');
+
         SalesHeaderHTML::assets();
         SalesLineHTML::assets();
         SalesFooterHTML::assets();
@@ -236,6 +240,9 @@ abstract class SalesController extends PanelController
 
             case 'edit-file':
                 return $this->editFileAction();
+
+            case 'find-city':
+                return $this->findCityAction();
 
             case 'find-customer':
                 return $this->findCustomerAction();
@@ -435,6 +442,17 @@ abstract class SalesController extends PanelController
         );
         $this->exportManager->addBusinessDocPage($this->views[static::MAIN_VIEW_NAME]->model);
         $this->exportManager->show($this->response);
+    }
+
+    /**
+     * Devuelve las ciudades que coinciden con el texto indicado,
+     * para sugerirlas en el campo ciudad del documento.
+     */
+    protected function findCityAction(): bool
+    {
+        $this->setTemplate(false);
+        $this->response->json(Ciudad::findNames((string)$this->request->queryOrInput('query', '')));
+        return false;
     }
 
     protected function findCustomerAction(): bool
