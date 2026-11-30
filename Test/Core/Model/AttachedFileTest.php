@@ -21,6 +21,7 @@ namespace FacturaScripts\Test\Core\Model;
 
 use Closure;
 use FacturaScripts\Core\Base\MiniLog;
+use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Model\AttachedFile;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
@@ -297,6 +298,18 @@ final class AttachedFileTest extends TestCase
         // eliminamos
         $this->assertTrue($file->delete(), 'can-not-delete-file');
         $this->assertFalse(file_exists($file->getFullPath()), 'file-not-removed');
+    }
+
+    public function testStorageUsedAcceptsFloat(): void
+    {
+        // en sistemas de 32 bits el tamaño es float a partir de 2 GB: no debe provocar un TypeError
+        Cache::set(AttachedFile::STORAGE_USED_KEY, 5000000000.5);
+        $this->assertSame(5000000000.5, AttachedFile::getStorageUsed());
+
+        // sin caché se calcula de nuevo
+        Cache::delete(AttachedFile::STORAGE_USED_KEY);
+        $this->assertGreaterThanOrEqual(0, AttachedFile::getStorageUsed());
+        Cache::delete(AttachedFile::STORAGE_USED_KEY);
     }
 
     protected function tearDown(): void
