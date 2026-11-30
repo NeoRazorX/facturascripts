@@ -121,6 +121,34 @@ class BaseViewTest extends TestCase
         $this->assertSame('general-title', $view->columnForName('code')->title);
     }
 
+    public function testLoadPageOptionsSinGeneral(): void
+    {
+        $user = $this->createUser();
+        $other = $this->createUser();
+
+        // sin ninguna personalización se usa el XML tal cual
+        $view = new ListView(self::VIEW_NAME, 'countries', Pais::class, 'fa-solid fa-globe');
+        $view->loadPageOptions($user);
+        $this->assertFalse($view->settings['customized']);
+
+        // la del usuario se aplica aunque no haya una general, y da igual el orden en que se crearon
+        $this->createPageOption($user->nick, 'user-title');
+        $view = new ListView(self::VIEW_NAME, 'countries', Pais::class, 'fa-solid fa-globe');
+        $view->loadPageOptions($user);
+        $this->assertTrue($view->settings['customized']);
+        $this->assertSame('user-title', $view->columnForName('code')->title);
+
+        $this->createPageOption(null, 'general-title');
+        $view = new ListView(self::VIEW_NAME, 'countries', Pais::class, 'fa-solid fa-globe');
+        $view->loadPageOptions($user);
+        $this->assertSame('user-title', $view->columnForName('code')->title);
+
+        // otro usuario sin personalización propia recibe la general
+        $view = new ListView(self::VIEW_NAME, 'countries', Pais::class, 'fa-solid fa-globe');
+        $view->loadPageOptions($other);
+        $this->assertSame('general-title', $view->columnForName('code')->title);
+    }
+
     public function testLoadPageOptionsUsaLaGeneralSiNoHayDelUsuario(): void
     {
         $user = $this->createUser();
