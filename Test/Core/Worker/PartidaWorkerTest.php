@@ -139,7 +139,7 @@ final class PartidaWorkerTest extends TestCase
         $event = new WorkEvent();
         $event->name = 'Model.Partida.Save';
         $event->setParams(['idsubcuenta' => $subcuenta->idsubcuenta]);
-        $worker = new class() extends PartidaWorker {
+        $worker = new class () extends PartidaWorker {
             const LIMIT = 2;
         };
         $this->assertTrue($worker->run($event));
