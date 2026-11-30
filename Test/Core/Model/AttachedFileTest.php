@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Test\Core\Model;
 
+use Closure;
 use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Model\AttachedFile;
 use FacturaScripts\Core\Tools;
@@ -28,6 +29,9 @@ use PHPUnit\Framework\TestCase;
 final class AttachedFileTest extends TestCase
 {
     use LogErrorsTrait;
+
+    /** @var int|null */
+    public static $blockedId;
 
     public function testSaveFile(): void
     {
@@ -175,6 +179,39 @@ final class AttachedFileTest extends TestCase
         unlink($outsidePath);
     }
 
+    public function testCustomIdDoesNotSkipPathValidation(): void
+    {
+        // archivo fuera de MyFiles que no se debe poder registrar como adjunto
+        $outsideName = 'attached_outside_' . Tools::randomString(6) . '.txt';
+        $outsidePath = FS_FOLDER . '/' . $outsideName;
+        $this->assertNotFalse(file_put_contents($outsidePath, 'secret'), 'File not created');
+
+        // un idfile elegido por el cliente no evita la validación del path
+        $id = 900000 + mt_rand(1, 99999);
+        foreach ([$outsideName, '../' . basename(FS_FOLDER) . '/' . $outsideName, 'MyFiles/routes.json'] as $path) {
+            $model = new AttachedFile();
+            $model->idfile = $id;
+            $model->path = $path;
+            $model->filename = 'invoice.pdf';
+            $this->assertFalse($model->save(), 'unsafe-path-saved-with-custom-id: ' . $path);
+            $this->assertFalse($model->exists(), 'unsafe-record-created: ' . $path);
+        }
+        $this->assertFileExists($outsidePath, 'outside-file-moved');
+        unlink($outsidePath);
+
+        // con un archivo válido en MyFiles se guarda, conserva el idfile y se mueve a su carpeta
+        $name = 'attached_' . Tools::randomString(6) . '.jpg';
+        $this->assertTrue(copy(FS_FOLDER . '/Test/__files/product_image.jpg', FS_FOLDER . '/MyFiles/' . $name), 'File not copied');
+        $model = new AttachedFile();
+        $model->idfile = $id;
+        $model->path = $name;
+        $this->assertTrue($model->save(), 'can-not-save-file-with-custom-id');
+        $this->assertEquals($id, $model->idfile);
+        $this->assertStringStartsWith('MyFiles/' . date('Y/m') . '/', $model->path);
+        $this->assertFileDoesNotExist(FS_FOLDER . '/MyFiles/' . $name);
+        $this->assertTrue($model->delete(), 'can-not-delete-file');
+    }
+
     public function testDeleteDoesNotRemoveFilesOutsideMyFiles(): void
     {
         $outsideName = 'attached_outside_' . Tools::randomString(6) . '.txt';
@@ -223,6 +260,43 @@ final class AttachedFileTest extends TestCase
         $this->assertNotEmpty(array_filter($messages, function (string $message) use ($name) {
             return str_contains($message, $name);
         }), 'file-not-found-without-name');
+    }
+
+    public function testDeleteBeforeExtensionKeepsFile(): void
+    {
+        // copiamos una imagen y la guardamos
+        $original = 'xss_img_src_onerror_alert(123).jpeg';
+        $originalPath = FS_FOLDER . '/Test/__files/' . $original;
+        $this->assertTrue(copy($originalPath, FS_FOLDER . '/MyFiles/' . $original), 'File not copied');
+        $file = new AttachedFile();
+        $file->path = $original;
+        $this->assertTrue($file->save(), 'can-not-save-file');
+        $this->assertTrue(file_exists($file->getFullPath()), 'file-not-found');
+
+        // añadimos una extensión que impide eliminar este archivo
+        self::$blockedId = $file->idfile;
+        AttachedFile::addExtension(new class {
+            public function deleteBefore(): Closure
+            {
+                return function () {
+                    if ($this instanceof AttachedFile && $this->idfile == AttachedFileTest::$blockedId) {
+                        return false;
+                    }
+                };
+            }
+        });
+
+        // el registro no se puede eliminar y el archivo sigue en el disco
+        $this->assertFalse($file->delete(), 'file-should-not-be-deleted');
+        $this->assertTrue($file->exists(), 'file-record-should-exist');
+        $this->assertTrue(file_exists($file->getFullPath()), 'file-should-not-be-removed');
+
+        // retiramos el bloqueo
+        self::$blockedId = null;
+
+        // eliminamos
+        $this->assertTrue($file->delete(), 'can-not-delete-file');
+        $this->assertFalse(file_exists($file->getFullPath()), 'file-not-removed');
     }
 
     protected function tearDown(): void

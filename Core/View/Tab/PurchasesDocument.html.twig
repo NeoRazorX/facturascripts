@@ -17,6 +17,8 @@
 <script>
     let waitCounter = 0;
     let keyupInputName = null;
+    let findProductController = null;
+    let findProductQuery = '';
 
     function changeColumn(btn) {
         $(btn).addClass('active').siblings().removeClass('active');
@@ -74,6 +76,21 @@
         }
     }
 
+    function createProductFromPurchases() {
+        const modal = document.getElementById('newProductModal');
+        if (modal === null) {
+            return false;
+        }
+
+        for (const input of modal.querySelectorAll('input, select, textarea')) {
+            if (false === input.reportValidity()) {
+                return false;
+            }
+        }
+
+        return purchasesFormAction('create-product', '0');
+    }
+
     function createSupplierFromPurchases() {
         const modal = document.getElementById('newSupplierModal');
         if (modal === null) {
@@ -89,6 +106,17 @@
         return purchasesFormAction('create-supplier', '0');
     }
 
+    function newProductKeyDown(event) {
+        // al pulsar intro en un campo del modal (salvo en la descripción), guardamos el producto
+        if (event.key !== 'Enter' || event.repeat || event.isComposing || event.target.tagName !== 'INPUT') {
+            return true;
+        }
+
+        event.preventDefault();
+        createProductFromPurchases();
+        return false;
+    }
+
     function newSupplierKeyDown(event) {
         // al pulsar intro en un campo del modal, guardamos el proveedor como con el botón guardar
         if (event.key !== 'Enter' || event.repeat || event.isComposing || event.target.tagName !== 'INPUT') {
@@ -96,7 +124,96 @@
         }
 
         event.preventDefault();
+
+        // si se acaba de escribir el código postal, primero buscamos su ciudad y provincia
+        if (event.target.id === 'newSupplierPostalCode' && event.target.dataset.pending === '1') {
+            newSupplierZipCode();
+            return false;
+        }
+
         createSupplierFromPurchases();
+        return false;
+    }
+
+    function newSupplierZipCode() {
+        // busca el código postal y, si está en la lista, rellena la ciudad y la provincia del nuevo proveedor
+        const form = document.forms['purchasesForm'];
+        const zipInput = form['newsupplier_codpostal'];
+        const zipCode = zipInput.value.trim();
+        delete zipInput.dataset.pending;
+        if (zipCode === '') {
+            return false;
+        }
+
+        let data = new FormData();
+        data.append('action', 'find-zip-code');
+        data.append('codpostal', zipCode);
+        data.append('codpais', form['newsupplier_codpais'].value);
+
+        fetch('{{ fsc.url() }}', {
+            method: 'POST',
+            body: data
+        }).then(function (response) {
+            return response.ok ? response.json() : Promise.reject(response);
+        }).then(function (places) {
+            // sin resultados, o si el código ha cambiado mientras tanto, no tocamos nada
+            if (false === Array.isArray(places) || places.length === 0 || zipInput.value.trim() !== zipCode) {
+                return;
+            }
+
+            // las ciudades encontradas se ofrecen como sugerencias
+            const cityList = document.getElementById('newSupplierCityList');
+            cityList.innerHTML = '';
+            places.forEach(function (place) {
+                const option = document.createElement('option');
+                option.value = place.ciudad;
+                cityList.appendChild(option);
+            });
+
+            // la provincia solo se rellena si es la misma para todas las ciudades
+            const sameProvince = places.every(function (place) {
+                return place.provincia === places[0].provincia;
+            });
+            if (sameProvince) {
+                form['newsupplier_provincia'].value = places[0].provincia;
+            }
+
+            // con una única ciudad la rellenamos; con varias, se elige entre las sugerencias
+            const cityInput = form['newsupplier_ciudad'];
+            const cityFound = places.some(function (place) {
+                return place.ciudad === cityInput.value;
+            });
+            if (places.length === 1) {
+                cityInput.value = places[0].ciudad;
+            } else if (false === cityFound) {
+                cityInput.value = '';
+                cityInput.focus();
+            }
+        }).catch(function (error) {
+            console.error(error);
+        });
+
+        return false;
+    }
+
+    function showNewProductModal() {
+        $('#findProductModal').one('hidden.bs.modal', function () {
+            // si no se ha escrito descripción, proponemos el texto buscado
+            const description = document.getElementById('newProductDescription');
+            if (description.value.trim() === '') {
+                description.value = document.forms['purchasesForm']['fp_query'].value.trim();
+            }
+            $('#newProductModal').modal('show');
+            description.focus();
+        }).modal('hide');
+        return false;
+    }
+
+    function showProductModal() {
+        $('#newProductModal').one('hidden.bs.modal', function () {
+            $('#findProductModal').modal('show');
+            $('#productModalInput').focus();
+        }).modal('hide');
         return false;
     }
 
@@ -135,9 +252,21 @@
         data.append('data', formDataJsonString);
         console.log(data);
 
+        // si hay una búsqueda de productos sin terminar, la descartamos: solo interesa la última
+        let signal = null;
+        if (action === 'find-product') {
+            if (findProductController !== null) {
+                findProductController.abort();
+            }
+            findProductController = new AbortController();
+            findProductQuery = document.forms['purchasesForm']['fp_query'].value.trim();
+            signal = findProductController.signal;
+        }
+
         fetch('{{ fsc.url() }}', {
             method: 'POST',
-            body: data
+            body: data,
+            signal: signal
         }).then(function (response) {
             animateSpinner('remove');
             if (response.ok) {
@@ -156,11 +285,25 @@
                 purchasesFormAction('create-supplier', '0');
                 return;
             }
+            if (data.productCreated === true) {
+                $('#newProductModal').modal('hide');
+                document.getElementById('newProductModal').querySelectorAll('input, select, textarea').forEach(function (input) {
+                    if (input.tagName === 'SELECT') {
+                        Array.from(input.options).forEach(function (option) {
+                            option.selected = option.defaultSelected;
+                        });
+                    } else {
+                        input.value = input.defaultValue;
+                    }
+                });
+            }
             if (data.supplierCreated === true) {
                 $('#newSupplierModal').modal('hide');
                 document.getElementById('newSupplierName').closest('.modal-body').querySelectorAll('input').forEach(function (input) {
                     input.value = input.defaultValue;
                 });
+                document.getElementById('newSupplierCityList').innerHTML = '';
+                delete document.getElementById('newSupplierPostalCode').dataset.pending;
             }
             if (data.header !== '') {
                 document.getElementById("purchasesFormHeader").innerHTML = data.header;
@@ -191,6 +334,7 @@
             }
             switch (document.forms['purchasesForm']['action'].value) {
                 case 'add-product':
+                case 'create-product':
                 case 'fast-product':
                     $(".doc-line-qty:last").select();
                     break;
@@ -227,8 +371,17 @@
 
             findProduct();
         }).catch(function (error) {
+            if (error && error.name === 'AbortError') {
+                // búsqueda de productos descartada por otra más reciente, que es la que quita el spinner
+                return;
+            }
+
             console.warn(error);
             animateSpinner('remove', false);
+            if (action === 'find-product') {
+                // la búsqueda ha fallado: permitimos repetirla con el mismo texto
+                findProductQuery = null;
+            }
             if (error && typeof error.text === 'function') {
                 error.text().then(function (body) {
                     alert((error.status ? error.status + ' ' : '') + (body || error.statusText || 'error'));
@@ -266,6 +419,15 @@
         // obtenemos el name del input si cumple la condición de pulsado
         if ($(event.target).is('input') && ['keyup', 'keypress', 'change'].includes(event.type)) {
             keyupInputName = event.target.name;
+        }
+
+        // en el buscador de productos, salvo que se pulse intro, no buscamos si el texto no ha cambiado
+        // (flechas, mayúsculas, etc.) ni con un solo carácter
+        if (action === 'find-product' && event.target && event.target.name === 'fp_query' && event.key !== 'Enter') {
+            const query = event.target.value.trim();
+            if (query === findProductQuery || query.length === 1) {
+                return false;
+            }
         }
 
         console.log('waitNum: ' + waitNum);
