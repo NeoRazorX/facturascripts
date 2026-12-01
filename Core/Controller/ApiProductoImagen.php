@@ -25,6 +25,7 @@ use FacturaScripts\Core\Template\ApiController;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\UploadedFile;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Dinamic\Model\ApiAccess;
 use FacturaScripts\Dinamic\Model\AttachedFile;
 use FacturaScripts\Dinamic\Model\AttachedFileRelation;
 use FacturaScripts\Dinamic\Model\ProductoImagen;
@@ -123,6 +124,9 @@ class ApiProductoImagen extends ApiController
             }
 
             $this->model->idfile = $attachedFile->idfile;
+        } elseif (false === $this->canUseFile()) {
+            $this->setError(Tools::lang()->trans('access-denied'), null, Response::HTTP_FORBIDDEN);
+            return;
         }
 
         if (false === $this->saveResource()) {
@@ -151,8 +155,15 @@ class ApiProductoImagen extends ApiController
             return;
         }
 
+        $previous = [$this->model->idfile, $this->model->idproducto];
         foreach ($values as $key => $value) {
             $this->model->{$key} = $value;
+        }
+
+        // si cambia el archivo o el producto, comprobamos que la clave puede usar ese archivo
+        if ($previous != [$this->model->idfile, $this->model->idproducto] && false === $this->canUseFile()) {
+            $this->setError(Tools::lang()->trans('access-denied'), null, Response::HTTP_FORBIDDEN);
+            return;
         }
 
         $this->saveResource();
@@ -174,6 +185,44 @@ class ApiProductoImagen extends ApiController
 
         // devolvemos todas las miniaturas existentes del archivo
         return $item->getThumbnails();
+    }
+
+    /**
+     * Indica si la clave puede asociar a la imagen el archivo que indica la petición, sin haberlo
+     * subido en ella. Solo si ya puede consultar los archivos adjuntos o si el archivo ya
+     * pertenece al producto: en otro caso obtendría el enlace de descarga de un adjunto ajeno.
+     */
+    private function canUseFile(): bool
+    {
+        if (empty($this->model->idfile) || $this->apiKey->fullaccess) {
+            return true;
+        }
+
+        $access = new ApiAccess();
+        $whereAccess = [
+            Where::eq('idapikey', $this->apiKey->id),
+            Where::eq('resource', 'attachedfiles'),
+        ];
+        if ($access->loadWhere($whereAccess) && $access->allowget) {
+            return true;
+        }
+
+        // el archivo ya es una imagen de este producto
+        $whereImage = [
+            Where::eq('idfile', $this->model->idfile),
+            Where::eq('idproducto', $this->model->idproducto),
+        ];
+        if (ProductoImagen::count($whereImage) > 0) {
+            return true;
+        }
+
+        // o ya está entre los adjuntos de este producto
+        $whereRelation = [
+            Where::eq('idfile', $this->model->idfile),
+            Where::eq('model', 'Producto'),
+            Where::eq('modelid', $this->model->idproducto),
+        ];
+        return AttachedFileRelation::count($whereRelation) > 0;
     }
 
     private function createAttachedFile(UploadedFile $uploadFile): ?AttachedFile

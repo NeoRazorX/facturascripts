@@ -23,6 +23,8 @@ use Closure;
 use FacturaScripts\Core\Controller\ApiProductoImagen;
 use FacturaScripts\Core\Response;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Dinamic\Model\ApiAccess;
+use FacturaScripts\Dinamic\Model\ApiKey;
 use FacturaScripts\Dinamic\Model\AttachedFile;
 use FacturaScripts\Dinamic\Model\AttachedFileRelation;
 use FacturaScripts\Dinamic\Model\Producto;
@@ -39,6 +41,9 @@ final class ApiProductoImagenTest extends TestCase
 {
     use LogErrorsTrait;
     use RandomDataTrait;
+
+    /** @var ApiKey|null */
+    private $apiKey;
 
     /** @var string[] */
     private $created = [];
@@ -69,6 +74,64 @@ final class ApiProductoImagenTest extends TestCase
         $this->assertEquals(Response::HTTP_OK, $result['code'], json_encode($result['body']));
         $this->assertEquals($file->idfile, $result['body']['data']['idfile'] ?? null);
 
+        $this->assertTrue($file->delete());
+    }
+
+    public function testLimitedKeyCanNotLinkForeignFile(): void
+    {
+        // una imagen adjunta que no tiene nada que ver con el producto
+        $name = 'api-producto-imagen-' . uniqid() . '.png';
+        copy($this->tempImage(), FS_FOLDER . '/MyFiles/' . $name);
+        $file = new AttachedFile();
+        $file->path = $name;
+        $this->assertTrue($file->save(), 'can-not-save-file');
+
+        // clave limitada a las imágenes de producto
+        $this->apiKey = new ApiKey();
+        $this->apiKey->description = 'ApiProductoImagenTest';
+        $this->apiKey->enabled = true;
+        $this->apiKey->fullaccess = false;
+        $this->assertTrue($this->apiKey->save(), 'can-not-save-api-key');
+        $this->assertTrue(ApiAccess::addResourcesToApiKey($this->apiKey->id, ['productoimagenes'], true));
+
+        // no puede asociar ese archivo a un producto: obtendría su enlace de descarga
+        $values = ['idproducto' => $this->product->idproducto, 'idfile' => $file->idfile];
+        $result = $this->callPost($values, []);
+        $this->assertEquals(Response::HTTP_FORBIDDEN, $result['code'], json_encode($result['body']));
+        $this->assertEquals(0, ProductoImagen::count([Where::eq('idfile', $file->idfile)]));
+
+        // sí puede subir una imagen propia
+        $image = $this->tempImage();
+        $files = $this->filesArray(['own.png'], [$image]);
+        $result = $this->callPost(['idproducto' => $this->product->idproducto], $files);
+        $this->assertEquals(Response::HTTP_OK, $result['code'], json_encode($result['body']));
+        $ownImage = new ProductoImagen();
+        $this->assertTrue($ownImage->load($result['body']['data']['id'] ?? 0));
+
+        // tampoco puede cambiar después el archivo de esa imagen por el ajeno
+        $url = '/api/3/productoimagenes/' . $ownImage->id;
+        $result = $this->callApi('PUT', $url, ['idfile' => $file->idfile], []);
+        $this->assertEquals(Response::HTTP_FORBIDDEN, $result['code'], json_encode($result['body']));
+        $this->assertTrue($ownImage->reload());
+        $this->assertNotEquals($file->idfile, $ownImage->idfile);
+
+        // pero sí reutilizar un archivo que ya es de ese producto
+        $values = ['idproducto' => $this->product->idproducto, 'idfile' => $ownImage->idfile];
+        $result = $this->callPost($values, []);
+        $this->assertEquals(Response::HTTP_OK, $result['code'], json_encode($result['body']));
+
+        // con acceso de lectura a los archivos adjuntos, puede asociar cualquiera
+        $this->assertTrue(ApiAccess::addResourcesToApiKey($this->apiKey->id, ['attachedfiles'], true));
+        $values = ['idproducto' => $this->product->idproducto, 'idfile' => $file->idfile];
+        $result = $this->callPost($values, []);
+        $this->assertEquals(Response::HTTP_OK, $result['code'], json_encode($result['body']));
+
+        // limpiamos
+        $ownFile = $ownImage->getFile();
+        foreach (ProductoImagen::all([Where::eq('idproducto', $this->product->idproducto)]) as $item) {
+            $item->delete();
+        }
+        $this->assertTrue($ownFile->delete());
         $this->assertTrue($file->delete());
     }
 
@@ -177,6 +240,11 @@ final class ApiProductoImagenTest extends TestCase
             $this->product->delete();
         }
 
+        if ($this->apiKey) {
+            $this->apiKey->delete();
+            $this->apiKey = null;
+        }
+
         $_FILES = [];
         $this->logErrors();
     }
@@ -191,7 +259,17 @@ final class ApiProductoImagenTest extends TestCase
 
         // ejecutamos el recurso desde dentro del controlador, sin enviar la respuesta
         $controller = new ApiProductoImagen('ApiProductoImagen', $url);
-        $exec = function (): array {
+
+        // por defecto, una clave con acceso completo
+        $apiKey = $this->apiKey;
+        if (null === $apiKey) {
+            $apiKey = new ApiKey();
+            $apiKey->fullaccess = true;
+        }
+
+        $exec = function () use ($apiKey): array {
+            $this->apiKey = $apiKey;
+
             // los archivos no llegan por HTTP: los marcamos como subidas de prueba
             foreach ($this->request->files->all() as $item) {
                 foreach (is_array($item) ? $item : [$item] as $file) {
