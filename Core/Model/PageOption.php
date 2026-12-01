@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -91,6 +91,11 @@ class PageOption extends ModelClass
 
     public function save(): bool
     {
+        // los títulos y demás textos de la configuración se pintan en las vistas: limpiamos el html
+        $this->columns = self::sanitizeValues($this->columns);
+        $this->modals = self::sanitizeValues($this->modals);
+        $this->rows = self::sanitizeValues($this->rows);
+
         // encode the values of the view configuration fields
         $this->columns = $this->getEncodeValues()['columns'];
         $this->modals = $this->getEncodeValues()['modals'];
@@ -130,5 +135,29 @@ class PageOption extends ModelClass
             'modals' => json_encode($this->modals),
             'rows' => json_encode($this->rows),
         ];
+    }
+
+    /**
+     * Aplica Tools::noHtml() a todos los textos de la configuración, en cualquier nivel.
+     *
+     * @param mixed $values
+     *
+     * @return mixed
+     */
+    private static function sanitizeValues($values)
+    {
+        if (is_string($values)) {
+            return Tools::noHtml($values);
+        } elseif (false === is_array($values)) {
+            return $values;
+        }
+
+        $result = [];
+        foreach ($values as $key => $value) {
+            $safeKey = is_string($key) ? Tools::noHtml($key) : $key;
+            $result[$safeKey] = self::sanitizeValues($value);
+        }
+
+        return $result;
     }
 }
