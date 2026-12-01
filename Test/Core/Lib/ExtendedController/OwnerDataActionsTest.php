@@ -27,7 +27,10 @@ use FacturaScripts\Core\Response;
 use FacturaScripts\Dinamic\Controller\EditCliente;
 use FacturaScripts\Dinamic\Controller\EditContacto;
 use FacturaScripts\Dinamic\Controller\EditEmailSent;
+use FacturaScripts\Dinamic\Controller\EditFacturaCliente;
+use FacturaScripts\Dinamic\Controller\EditFacturaProveedor;
 use FacturaScripts\Dinamic\Controller\EditUser;
+use FacturaScripts\Dinamic\Lib\ReceiptGenerator;
 use FacturaScripts\Dinamic\Model\Agente;
 use FacturaScripts\Dinamic\Model\Cliente;
 use FacturaScripts\Dinamic\Model\Contacto;
@@ -155,6 +158,20 @@ final class OwnerDataActionsTest extends TestCase
         ], [], 'export', false);
     }
 
+    public function testCustomerInvoiceActionsCheckOwner(): void
+    {
+        $own = $this->getRandomCustomerInvoice();
+        $other = $this->getRandomCustomerInvoice();
+        $this->checkInvoiceActions(EditFacturaCliente::class, 'ListReciboCliente', $own, $other);
+    }
+
+    public function testSupplierInvoiceActionsCheckOwner(): void
+    {
+        $own = $this->getRandomSupplierInvoice();
+        $other = $this->getRandomSupplierInvoice();
+        $this->checkInvoiceActions(EditFacturaProveedor::class, 'ListReciboProveedor', $own, $other);
+    }
+
     protected function setUp(): void
     {
         MiniLog::clear();
@@ -201,6 +218,102 @@ final class OwnerDataActionsTest extends TestCase
             $this->fail($label . ' not denied: ' . substr((string)$response->getContent(), 0, 200));
         } catch (KernelException $exception) {
             $this->assertEquals('AccessDenied', $exception->handler, $label);
+        }
+    }
+
+    /**
+     * Las acciones propias de las facturas (paid, new-refund, generate-receipts) se ejecutan antes
+     * de la comprobación general de propietario: cada una debe comprobar la factura sobre la que actúa.
+     */
+    private function checkInvoiceActions(string $controllerClass, string $receiptsTab, $own, $other): void
+    {
+        $own->nick = $this->user->nick;
+        $this->assertTrue($own->save());
+        $other->codagente = $this->otherAgent->codagente;
+        $other->nick = $this->otherUser->nick;
+        $this->assertTrue($other->save());
+
+        $generator = new ReceiptGenerator();
+        foreach ([$own, $other] as $invoice) {
+            if (empty($invoice->getReceipts())) {
+                $this->assertTrue($generator->generate($invoice));
+            }
+        }
+        $ownReceipt = $own->getReceipts()[0];
+        $otherReceipt = $other->getReceipts()[0];
+        $otherLine = $other->getLines()[0];
+
+        // las pestañas de listado consultan el método de la petición
+        $method = $_SERVER['REQUEST_METHOD'] ?? null;
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+
+        try {
+            // no se puede pagar el recibo de una factura ajena, ni desde la factura propia ni sin factura
+            foreach ([['code' => $own->id()], []] as $query) {
+                $this->runController($controllerClass, $query, [
+                    'action' => 'paid',
+                    'activetab' => $receiptsTab,
+                    'codes' => [$otherReceipt->id()],
+                ]);
+                $this->assertTrue($otherReceipt->reload());
+                $this->assertFalse((bool)$otherReceipt->pagado, 'paid ' . json_encode($query));
+                $this->assertNotEquals($this->user->nick, $otherReceipt->nick);
+            }
+
+            // tampoco indicando otra pestaña activa
+            $this->runController($controllerClass, ['code' => $own->id()], [
+                'action' => 'paid',
+                'activetab' => 'refunds',
+                'codes' => [$other->id()],
+            ]);
+            $this->assertTrue($other->reload());
+            $this->assertNotEquals($this->user->nick, $other->nick);
+
+            // no se puede crear una rectificativa de una factura ajena
+            $this->runController($controllerClass, ['code' => $own->id()], [
+                'action' => 'new-refund',
+                'activetab' => 'refunds',
+                'idfactura' => $other->id(),
+                'refund_' . $otherLine->id() => '1',
+            ]);
+            $this->assertEmpty($other->getRefunds());
+            $this->assertTrue($other->reload());
+            $this->assertTrue((bool)$other->editable);
+
+            // ni regenerar sus recibos
+            $this->assertAccessDenied($controllerClass, ['code' => $other->id()], [
+                'action' => 'generate-receipts',
+                'number' => '3',
+            ], 'generate-receipts');
+            $this->assertCount(1, $other->getReceipts());
+
+            // el recibo de la factura propia sí se puede pagar
+            $this->runController($controllerClass, ['code' => $own->id()], [
+                'action' => 'paid',
+                'activetab' => $receiptsTab,
+                'codes' => [$ownReceipt->id()],
+            ]);
+            $this->assertTrue($ownReceipt->reload());
+            $this->assertTrue((bool)$ownReceipt->pagado);
+        } finally {
+            if (null === $method) {
+                unset($_SERVER['REQUEST_METHOD']);
+            } else {
+                $_SERVER['REQUEST_METHOD'] = $method;
+            }
+
+            foreach ([$own, $other] as $invoice) {
+                foreach ($invoice->getRefunds() as $refund) {
+                    $refund->delete();
+                }
+                foreach ($invoice->getReceipts() as $receipt) {
+                    $receipt->pagado = false;
+                    $receipt->save();
+                }
+                $invoice->reload();
+                $invoice->delete();
+                $invoice->getSubject()->delete();
+            }
         }
     }
 
