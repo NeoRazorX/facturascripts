@@ -24,6 +24,7 @@ use FacturaScripts\Core\Lib\MyFilesToken;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\UploadedFile;
 use finfo;
 
 /**
@@ -303,7 +304,14 @@ class AttachedFile extends ModelClass
             return false;
         }
 
+        // la extensión se comprueba sobre el nombre ya normalizado, que es el que se guarda en disco
         $this->filename = $this->fixFileName($this->path);
+        if (UploadedFile::isBlockedFileName($this->filename)) {
+            Tools::log()->error('unsafe-file');
+            unlink(FS_FOLDER . '/MyFiles/' . $this->path);
+            return false;
+        }
+
         $newFolder = 'MyFiles/' . date('Y/m', strtotime($this->date));
         $newFolderPath = FS_FOLDER . '/' . $newFolder;
         if (false === Tools::folderCheckOrCreate($newFolderPath)) {

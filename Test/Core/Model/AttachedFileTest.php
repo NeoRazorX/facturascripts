@@ -152,6 +152,25 @@ final class AttachedFileTest extends TestCase
         $this->assertTrue($model->delete(), 'can-not-delete-file');
     }
 
+    public function testRejectsBlockedExtensionAfterNormalizingName(): void
+    {
+        // el nombre se recorta al guardarlo, así que "shell.php " acabaría siendo un .php real
+        foreach (['shell.php ', 'Shell.PHP ', 'shell.phtml ', 'shell.php'] as $name) {
+            $this->assertNotFalse(file_put_contents(FS_FOLDER . '/MyFiles/' . $name, 'test'), 'File not created');
+
+            $model = new AttachedFile();
+            $model->path = $name;
+            $this->assertFalse($model->save(), 'blocked-extension-saved: ' . json_encode($name));
+            $this->assertFalse($model->exists());
+
+            // el archivo no se queda en MyFiles
+            $this->assertFileDoesNotExist(FS_FOLDER . '/MyFiles/' . $name);
+        }
+
+        // no queda ningún .php en la carpeta de adjuntos
+        $this->assertSame([], glob(FS_FOLDER . '/MyFiles/' . date('Y/m') . '/*_shell.ph*'));
+    }
+
     public function testRejectsPathOutsideMyFiles(): void
     {
         // archivo fuera de MyFiles que no se debe mover
