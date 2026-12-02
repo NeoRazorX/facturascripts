@@ -144,6 +144,12 @@ abstract class PanelController extends BaseController
                 $view->processFormData($this->request, 'preload');
             }
 
+            // con solo datos propios, los listados de las pestañas muestran lo mismo que
+            // su listado principal: los registros del usuario o de su agente
+            if ($this->permissions->onlyOwnerData && $view instanceof ListView && $view->model) {
+                $view->where = array_merge($view->where, $this->getOwnerFilter($view->model));
+            }
+
             $this->loadData($viewName, $view);
             $this->pipeFalse('loadData', $viewName, $view);
 

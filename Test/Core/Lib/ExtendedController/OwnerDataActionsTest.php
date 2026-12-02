@@ -29,6 +29,8 @@ use FacturaScripts\Dinamic\Controller\EditContacto;
 use FacturaScripts\Dinamic\Controller\EditEmailSent;
 use FacturaScripts\Dinamic\Controller\EditFacturaCliente;
 use FacturaScripts\Dinamic\Controller\EditFacturaProveedor;
+use FacturaScripts\Dinamic\Controller\EditGrupoClientes;
+use FacturaScripts\Dinamic\Controller\EditTarifa;
 use FacturaScripts\Dinamic\Controller\EditUser;
 use FacturaScripts\Dinamic\Lib\ReceiptGenerator;
 use FacturaScripts\Dinamic\Model\Agente;
@@ -36,6 +38,8 @@ use FacturaScripts\Dinamic\Model\Cliente;
 use FacturaScripts\Dinamic\Model\Contacto;
 use FacturaScripts\Dinamic\Model\CuentaBancoCliente;
 use FacturaScripts\Dinamic\Model\EmailSent;
+use FacturaScripts\Dinamic\Model\GrupoClientes;
+use FacturaScripts\Dinamic\Model\Tarifa;
 use FacturaScripts\Dinamic\Model\User;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
@@ -54,6 +58,9 @@ final class OwnerDataActionsTest extends TestCase
 
     /** @var Agente */
     private $agent;
+
+    /** @var object */
+    private $controller;
 
     /** @var Cliente */
     private $customer;
@@ -254,6 +261,132 @@ final class OwnerDataActionsTest extends TestCase
         $this->checkInvoiceActions(EditFacturaCliente::class, 'ListReciboCliente', $own, $other);
     }
 
+    public function testCustomerGroupActionsSkipCustomersOfAnotherAgent(): void
+    {
+        $group = new GrupoClientes();
+        $group->codgrupo = 'OD' . mt_rand(1000, 9999);
+        $group->nombre = 'OwnerDataActionsTest';
+        $this->assertTrue($group->save());
+
+        try {
+            $query = ['code' => $group->codgrupo];
+            $codes = [$this->customer->codcliente, $this->otherCustomer->codcliente];
+
+            // la pestaña de clientes sin grupo solo lista los propios
+            $this->runController(EditGrupoClientes::class, $query + ['activetab' => 'ListCliente-new'], []);
+            $listed = $this->tabCodes('ListCliente-new', 'codcliente');
+            $this->assertContains($this->customer->codcliente, $listed);
+            $this->assertNotContains($this->otherCustomer->codcliente, $listed);
+
+            // solo se añade al grupo el cliente propio
+            $this->runController(EditGrupoClientes::class, $query, ['action' => 'add-customer', 'codes' => $codes]);
+            $this->assertSame($group->codgrupo, $this->reloadCustomer($this->customer)->codgrupo);
+            $this->assertNull($this->reloadCustomer($this->otherCustomer)->codgrupo);
+
+            // y solo se quita el propio
+            $this->otherCustomer->codgrupo = $group->codgrupo;
+            $this->assertTrue($this->otherCustomer->save());
+            $this->runController(EditGrupoClientes::class, $query, ['action' => 'remove-customer', 'codes' => $codes]);
+            $this->assertNull($this->reloadCustomer($this->customer)->codgrupo);
+            $this->assertSame($group->codgrupo, $this->reloadCustomer($this->otherCustomer)->codgrupo);
+
+            // sin la restricción se listan y se cambian los dos
+            $this->runController(EditGrupoClientes::class, $query + ['activetab' => 'ListCliente'], [], false);
+            $this->assertContains($this->otherCustomer->codcliente, $this->tabCodes('ListCliente', 'codcliente'));
+            $this->runController(EditGrupoClientes::class, $query, ['action' => 'remove-customer', 'codes' => $codes], false);
+            $this->assertNull($this->reloadCustomer($this->otherCustomer)->codgrupo);
+        } finally {
+            $group->delete();
+        }
+    }
+
+    public function testCustomerRateActionsSkipCustomersOfAnotherAgent(): void
+    {
+        $rate = new Tarifa();
+        $rate->codtarifa = 'OD' . mt_rand(1000, 9999);
+        $rate->nombre = 'OwnerDataActionsTest';
+        $this->assertTrue($rate->save());
+
+        try {
+            $query = ['code' => $rate->codtarifa];
+
+            // no se asigna la tarifa al cliente ajeno, pero sí al propio
+            foreach ([$this->otherCustomer, $this->customer] as $customer) {
+                $this->runController(EditTarifa::class, $query, [
+                    'action' => 'setcustomerrate',
+                    'setcustomerrate' => $customer->codcliente,
+                ]);
+            }
+            $this->assertSame($rate->codtarifa, $this->reloadCustomer($this->customer)->codtarifa);
+            $this->assertNull($this->reloadCustomer($this->otherCustomer)->codtarifa);
+
+            // la pestaña de clientes de la tarifa solo lista los propios
+            $this->otherCustomer->codtarifa = $rate->codtarifa;
+            $this->assertTrue($this->otherCustomer->save());
+            $this->runController(EditTarifa::class, $query + ['activetab' => 'ListCliente'], []);
+            $listed = $this->tabCodes('ListCliente', 'codcliente');
+            $this->assertContains($this->customer->codcliente, $listed);
+            $this->assertNotContains($this->otherCustomer->codcliente, $listed);
+
+            // y solo se quita la tarifa al propio
+            $this->runController(EditTarifa::class, $query, [
+                'action' => 'unsetcustomerrate',
+                'codes' => [$this->customer->codcliente, $this->otherCustomer->codcliente],
+            ]);
+            $this->assertNull($this->reloadCustomer($this->customer)->codtarifa);
+            $this->assertSame($rate->codtarifa, $this->reloadCustomer($this->otherCustomer)->codtarifa);
+
+            // sin la restricción se listan y se cambian todos
+            $this->runController(EditTarifa::class, $query + ['activetab' => 'ListCliente'], [], false);
+            $this->assertContains($this->otherCustomer->codcliente, $this->tabCodes('ListCliente', 'codcliente'));
+            $this->runController(EditTarifa::class, $query, [
+                'action' => 'unsetcustomerrate',
+                'codes' => [$this->otherCustomer->codcliente],
+            ], false);
+            $this->assertNull($this->reloadCustomer($this->otherCustomer)->codtarifa);
+        } finally {
+            $rate->delete();
+        }
+    }
+
+    public function testSecondaryTabsHideRecordsOfAnotherUser(): void
+    {
+        // dos emails enviados al cliente propio: uno del usuario y otro de otro usuario
+        $this->customer->email = 'owner-data-' . mt_rand(1000, 9999) . '@example.com';
+        $this->assertTrue($this->customer->save());
+
+        $emails = [];
+        foreach ([$this->user, $this->otherUser] as $author) {
+            $email = new EmailSent();
+            $email->addressee = $this->customer->email;
+            $email->body = 'OwnerDataActionsTest';
+            $email->nick = $author->nick;
+            $email->subject = 'OwnerDataActionsTest';
+            $this->assertTrue($email->save());
+            $emails[] = $email;
+        }
+
+        try {
+            $query = ['code' => $this->customer->codcliente, 'activetab' => 'ListEmailSent'];
+
+            // con la restricción, la pestaña solo lista los del usuario, como el listado de emails
+            $this->runController(EditCliente::class, $query, []);
+            $listed = $this->tabCodes('ListEmailSent', 'id');
+            $this->assertContains($emails[0]->id, $listed);
+            $this->assertNotContains($emails[1]->id, $listed);
+
+            // sin ella, todos
+            $this->runController(EditCliente::class, $query, [], false);
+            $listed = $this->tabCodes('ListEmailSent', 'id');
+            $this->assertContains($emails[0]->id, $listed);
+            $this->assertContains($emails[1]->id, $listed);
+        } finally {
+            foreach ($emails as $email) {
+                $email->delete();
+            }
+        }
+    }
+
     public function testSupplierInvoiceActionsCheckOwner(): void
     {
         $own = $this->getRandomSupplierInvoice();
@@ -406,6 +539,13 @@ final class OwnerDataActionsTest extends TestCase
         }
     }
 
+    private function reloadCustomer(Cliente $customer): Cliente
+    {
+        $reloaded = new Cliente();
+        $this->assertTrue($reloaded->load($customer->codcliente));
+        return $reloaded;
+    }
+
     private function runController(string $controllerClass, array $query, array $input, bool $onlyOwner = true): Response
     {
         $pageName = substr(strrchr($controllerClass, '\\'), 1);
@@ -430,8 +570,15 @@ final class OwnerDataActionsTest extends TestCase
 
         $response = new Response();
         $response->disableSend(true);
+        $this->controller = $controller;
         $controller->privateCore($response, $this->user, $permissions);
 
         return $response;
+    }
+
+    /** Devuelve los valores de una columna de los registros cargados en una pestaña del último controlador. */
+    private function tabCodes(string $viewName, string $column): array
+    {
+        return array_map(fn($row) => $row->{$column}, $this->controller->views[$viewName]->cursor);
     }
 }
