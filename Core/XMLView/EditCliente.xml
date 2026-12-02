@@ -148,9 +148,9 @@
     </columns>
     <rows>
         <row type="statistics">
-            <datalabel icon="fa-solid fa-copy" label="pending-orders-button" function="getOrdersRisk"/>
-            <datalabel icon="fa-solid fa-copy" label="delivery-notes-button" function="getDeliveryNotesRisk"/>
-            <datalabel icon="fa-solid fa-money-bill-alt" label="pending-invoices-button" function="getInvoicesRisk"/>
+            <datalabel icon="fa-solid fa-file-powerpoint" label="pending-orders-button" function="getOrdersRisk"/>
+            <datalabel icon="fa-solid fa-dolly-flatbed" label="delivery-notes-button" function="getDeliveryNotesRisk"/>
+            <datalabel icon="fa-solid fa-file-invoice-dollar" label="pending-invoices-button" function="getInvoicesRisk"/>
         </row>
     </rows>
 </view>
