@@ -19,6 +19,9 @@
 
 namespace FacturaScripts\Core\Lib\AjaxForms;
 
+use FacturaScripts\Core\DataSrc\Fabricantes;
+use FacturaScripts\Core\DataSrc\Familias;
+use FacturaScripts\Core\DataSrc\Impuestos;
 use FacturaScripts\Core\DataSrc\Paises;
 use FacturaScripts\Core\DataSrc\Series;
 use FacturaScripts\Core\Lib\Calculator;
@@ -35,6 +38,7 @@ use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\Cliente;
 use FacturaScripts\Dinamic\Model\CodigoPostal;
 use FacturaScripts\Dinamic\Model\Contacto;
+use FacturaScripts\Dinamic\Model\Producto;
 use FacturaScripts\Dinamic\Model\RoleAccess;
 use FacturaScripts\Dinamic\Model\Variante;
 use Throwable;
@@ -254,6 +258,9 @@ abstract class SalesController extends PanelController
             case 'create-customer':
                 return $this->createCustomerAction();
 
+            case 'create-product':
+                return $this->createProductAction();
+
             case 'delete-file':
                 return $this->deleteFileAction();
 
@@ -399,6 +406,118 @@ abstract class SalesController extends PanelController
 
         $this->sendJsonWithLogs([
             'customerCreated' => true,
+            'footer' => SalesFooterHTML::render($model),
+            'header' => SalesHeaderHTML::render($model),
+            'lines' => SalesLineHTML::render($lines, $model),
+            'linesMap' => [],
+            'multireqtoken' => $this->multiRequestProtection->newToken(),
+            'products' => '',
+        ]);
+        return false;
+    }
+
+    /**
+     * Crea un producto desde el modal de productos y lo añade como nueva línea del documento.
+     */
+    protected function createProductAction(): bool
+    {
+        $this->setTemplate(false);
+
+        if (false === $this->user->can('EditProducto', 'update')) {
+            Tools::log()->warning('not-allowed-modify');
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        if (false === $this->validateFormToken()) {
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        $formData = json_decode($this->request->input('data'), true);
+        if (false === is_array($formData)) {
+            Tools::log()->warning('invalid-request');
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        $fields = [];
+        foreach (['descripcion', 'referencia', 'codimpuesto', 'codfamilia', 'codfabricante'] as $field) {
+            $value = $formData['newproduct_' . $field] ?? '';
+            if (false === is_string($value)) {
+                Tools::log()->warning('invalid-request');
+                $this->sendJsonWithLogs($this->emptySalesResponse());
+                return false;
+            }
+
+            $fields[$field] = trim($value);
+        }
+
+        $prices = [];
+        foreach (['coste', 'precio'] as $field) {
+            $value = $formData['newproduct_' . $field] ?? '';
+            if ($value === '' || $value === null) {
+                $prices[$field] = 0.0;
+                continue;
+            }
+
+            if (false === is_numeric($value) || (float)$value < 0) {
+                Tools::log()->warning('invalid-request');
+                $this->sendJsonWithLogs($this->emptySalesResponse());
+                return false;
+            }
+
+            $prices[$field] = (float)$value;
+        }
+
+        if (
+            $fields['descripcion'] === ''
+            || $fields['codimpuesto'] === '' || false === Impuestos::get($fields['codimpuesto'])->exists()
+            || ($fields['codfamilia'] !== '' && false === Familias::get($fields['codfamilia'])->exists())
+            || ($fields['codfabricante'] !== '' && false === Fabricantes::get($fields['codfabricante'])->exists())
+        ) {
+            Tools::log()->warning('invalid-request');
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        $product = new Producto();
+        $product->codfabricante = $fields['codfabricante'] === '' ? null : $fields['codfabricante'];
+        $product->codfamilia = $fields['codfamilia'] === '' ? null : $fields['codfamilia'];
+        $product->codimpuesto = $fields['codimpuesto'];
+        $product->descripcion = $fields['descripcion'];
+        $product->precio = $prices['precio'];
+        $product->referencia = $fields['referencia'];
+
+        $this->db()->beginTransaction();
+        try {
+            if (false === $product->save() || false === $this->saveNewProductCost($product, $prices['coste'])) {
+                $this->db()->rollback();
+                $this->sendJsonWithLogs($this->emptySalesResponse());
+                return false;
+            }
+
+            $this->db()->commit();
+        } catch (Throwable $e) {
+            $this->db()->rollback();
+            Tools::log()->error($e->getMessage());
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        // añadimos el nuevo producto al documento
+        $formData['action'] = 'add-product';
+        $formData['selectedLine'] = $product->referencia;
+
+        $model = $this->getModel();
+        $lines = $model->getLines();
+        SalesHeaderHTML::apply($model, $formData);
+        SalesFooterHTML::apply($model, $formData);
+        SalesLineHTML::apply($model, $lines, $formData);
+        Calculator::calculate($model, $lines, false);
+
+        $this->sendJsonWithLogs([
+            'productCreated' => true,
             'footer' => SalesFooterHTML::render($model),
             'header' => SalesHeaderHTML::render($model),
             'lines' => SalesLineHTML::render($lines, $model),
@@ -674,6 +793,25 @@ abstract class SalesController extends PanelController
         return true;
     }
 
+    /**
+     * Guarda el precio de coste del producto recién creado en sus variantes.
+     */
+    protected function saveNewProductCost(Producto $product, float $cost): bool
+    {
+        if ($cost <= 0) {
+            return true;
+        }
+
+        foreach ($product->getVariants() as $variant) {
+            $variant->coste = $cost;
+            if (false === $variant->save()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     protected function savePaidAction(): bool
     {
         $this->setTemplate(false);
@@ -853,6 +991,7 @@ abstract class SalesController extends PanelController
     {
         return [
             'customerCreated' => false,
+            'productCreated' => false,
             'footer' => '',
             'header' => '',
             'lines' => '',
