@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -42,14 +42,17 @@ class RowStatistics extends VisualItem
 
     /**
      * @param object $controller
+     * @param bool $small Botones pequeños, para los formularios de edición.
      *
      * @return string
      */
-    public function render(&$controller): string
+    public function render(&$controller, bool $small = false): string
     {
         $html = '';
         foreach ($this->children as $child) {
             if ($child['tag'] === 'datalabel') {
+                // en los formularios de edición los botones son pequeños, como el resto de sus botones
+                $child['class'] = trim(($child['class'] ?? '') . ($small ? ' btn-sm' : ''));
                 $html .= $this->renderDataLabel($controller, $child);
             }
         }

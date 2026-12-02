@@ -1,7 +1,7 @@
 {#
     /**
      * This file is part of FacturaScripts
-     * Copyright (C) 2017-2020 Carlos Garcia Gomez <carlos@facturascripts.com>
+     * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
      *
      * This program is free software: you can redistribute it and/or modify
      * it under the terms of the GNU Lesser General Public License as
@@ -32,10 +32,10 @@
     <div class="{{ currentView.settings.card ? 'card shadow' : '' }}">
         <div class="{{ currentView.settings.card ? 'card-body' : 'container-fluid' }}">
             <div class="row">
-                <div class="col-12 text-end">
+                <div class="col-12">
                     {# -- Row statistics -- #}
                     {% set row = currentView.getRow('statistics') %}
-                    {{ row.render(fsc) | raw }}
+                    {{ row.render(fsc, true) | raw }}
                 </div>
             </div>
             <div class="row">
