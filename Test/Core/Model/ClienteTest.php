@@ -97,6 +97,7 @@ final class ClienteTest extends TestCase
         $cliente->telefono2 = '<test>';
         $cliente->fax = '<test>';
         $cliente->observaciones = '<test>';
+        $cliente->regimeniva = '<test>';
         $this->assertTrue($cliente->save(), 'cliente-cant-save');
 
         // comprobamos que el html se ha escapado
@@ -107,6 +108,7 @@ final class ClienteTest extends TestCase
         $this->assertEquals('&lt;test&gt;', $cliente->telefono2, 'html-not-escaped-on-telefono2');
         $this->assertEquals('&lt;test&gt;', $cliente->fax, 'html-not-escaped-on-fax');
         $this->assertEquals('&lt;test&gt;', $cliente->observaciones, 'html-not-escaped-on-observaciones');
+        $this->assertEquals('&lt;test&gt;', $cliente->regimeniva, 'html-not-escaped-on-regimeniva');
 
         // eliminamos
         $this->assertTrue($cliente->getDefaultAddress()->delete(), 'contacto-cant-delete');
