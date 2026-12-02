@@ -34,6 +34,7 @@ use FacturaScripts\Dinamic\Lib\ReceiptGenerator;
 use FacturaScripts\Dinamic\Model\Agente;
 use FacturaScripts\Dinamic\Model\Cliente;
 use FacturaScripts\Dinamic\Model\Contacto;
+use FacturaScripts\Dinamic\Model\CuentaBancoCliente;
 use FacturaScripts\Dinamic\Model\EmailSent;
 use FacturaScripts\Dinamic\Model\User;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
@@ -92,6 +93,94 @@ final class OwnerDataActionsTest extends TestCase
             'activetab' => 'EditDireccionContacto',
             'code' => $code,
         ], 'check-vies secondary tab');
+    }
+
+    public function testBankAccountsOfAnotherAgentCustomerAreDenied(): void
+    {
+        $account = new CuentaBancoCliente();
+        $account->codcliente = $this->otherCustomer->codcliente;
+        $account->descripcion = 'Other account';
+        $this->assertTrue($account->save());
+
+        try {
+            $tab = ['activetab' => 'EditCuentaBancoCliente'];
+
+            // modificar la cuenta de un cliente ajeno, sin code en la url
+            $this->assertAccessDenied(EditCliente::class, [], $tab + [
+                'action' => 'edit',
+                'code' => $account->codcuenta,
+                'codcuenta' => $account->codcuenta,
+                'codcliente' => $this->otherCustomer->codcliente,
+                'descripcion' => 'Changed',
+            ], 'edit bank account');
+
+            // tampoco desde la ficha de un cliente propio, ni para moverla a ese cliente
+            $this->assertAccessDenied(EditCliente::class, ['code' => $this->customer->codcliente], $tab + [
+                'action' => 'edit',
+                'code' => $account->codcuenta,
+                'codcuenta' => $account->codcuenta,
+                'codcliente' => $this->customer->codcliente,
+                'descripcion' => 'Changed',
+            ], 'move bank account');
+
+            // añadir una cuenta al cliente ajeno
+            $this->assertAccessDenied(EditCliente::class, [], $tab + [
+                'action' => 'insert',
+                'codcliente' => $this->otherCustomer->codcliente,
+                'descripcion' => 'Added',
+            ], 'insert bank account');
+
+            // eliminarla, de una en una o seleccionando varias
+            $this->assertAccessDenied(EditCliente::class, [], $tab + [
+                'action' => 'delete',
+                'code' => $account->codcuenta,
+            ], 'delete bank account');
+            $this->assertAccessDenied(EditCliente::class, ['code' => $this->customer->codcliente], $tab + [
+                'action' => 'delete',
+                'codes' => [$account->codcuenta],
+            ], 'delete bank accounts');
+
+            // la cuenta sigue como estaba y no hay ninguna más
+            $accounts = CuentaBancoCliente::allWhereEq('codcliente', $this->otherCustomer->codcliente);
+            $this->assertCount(1, $accounts);
+            $this->assertSame('Other account', $accounts[0]->descripcion);
+            $this->assertCount(0, CuentaBancoCliente::allWhereEq('codcliente', $this->customer->codcliente));
+        } finally {
+            $account->delete();
+        }
+    }
+
+    public function testBankAccountsOfOwnCustomerCanBeManaged(): void
+    {
+        $query = ['code' => $this->customer->codcliente];
+        $tab = ['activetab' => 'EditCuentaBancoCliente'];
+
+        // añadir
+        $this->runController(EditCliente::class, $query, $tab + [
+            'action' => 'insert',
+            'codcliente' => $this->customer->codcliente,
+            'descripcion' => 'Own account',
+        ]);
+        $accounts = CuentaBancoCliente::allWhereEq('codcliente', $this->customer->codcliente);
+        $this->assertCount(1, $accounts);
+
+        // modificar
+        $this->runController(EditCliente::class, $query, $tab + [
+            'action' => 'edit',
+            'code' => $accounts[0]->codcuenta,
+            'codcuenta' => $accounts[0]->codcuenta,
+            'codcliente' => $this->customer->codcliente,
+            'descripcion' => 'Own account changed',
+        ]);
+        $this->assertTrue($accounts[0]->reload());
+        $this->assertSame('Own account changed', $accounts[0]->descripcion);
+
+        // eliminar
+        $this->runController(EditCliente::class, $query, $tab + [
+            'action' => 'delete',
+            'code' => $accounts[0]->codcuenta,
+        ]);
+        $this->assertCount(0, CuentaBancoCliente::allWhereEq('codcliente', $this->customer->codcliente));
     }
 
     public function testOwnCustomerCanBeExported(): void

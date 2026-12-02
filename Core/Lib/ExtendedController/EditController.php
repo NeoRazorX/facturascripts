@@ -73,6 +73,11 @@ abstract class EditController extends PanelController
             $codes[] = $this->request->input($model->primaryColumn());
         }
 
+        // en una pestaña secundaria la acción recae sobre registros que cuelgan del principal
+        foreach ($this->secondaryTabMainCodes($model) as $code) {
+            $codes[] = $code;
+        }
+
         foreach (array_unique(array_filter($codes, fn($code) => null !== $code && '' !== $code)) as $code) {
             $record = clone $model;
             if ($record->loadFromCode($code)) {
@@ -168,5 +173,41 @@ abstract class EditController extends PanelController
                 $this->title .= ' ' . $view->model->primaryDescription();
                 break;
         }
+    }
+
+    /**
+     * Devuelve los códigos del registro principal a los que afecta una acción lanzada desde
+     * una pestaña secundaria: el que se indica en el formulario y el de cada registro de la
+     * pestaña sobre el que se actúa. La relación es la clave primaria del modelo principal
+     * (por ejemplo, codcliente en las cuentas bancarias de un cliente).
+     *
+     * @param object $model
+     */
+    private function secondaryTabMainCodes($model): array
+    {
+        if ($this->active === $this->mainTabName() || false === isset($this->views[$this->active])) {
+            return [];
+        }
+
+        $column = $model->primaryColumn();
+        $child = $this->views[$this->active]->model;
+        if (empty($child) || false === $child->hasColumn($column)) {
+            return [];
+        }
+
+        // el registro principal al que se quiere asignar
+        $codes = [$this->request->input($column)];
+
+        // el registro principal de cada registro que se va a modificar o eliminar
+        $childCodes = $this->request->request->getArray('codes');
+        $childCodes[] = $this->request->input('code');
+        foreach ($childCodes as $childCode) {
+            $record = clone $child;
+            if (is_scalar($childCode) && '' !== (string)$childCode && $record->loadFromCode($childCode)) {
+                $codes[] = $record->{$column};
+            }
+        }
+
+        return $codes;
     }
 }
