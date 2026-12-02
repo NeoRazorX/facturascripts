@@ -122,6 +122,7 @@ class SecuenciaDocumento extends ModelClass
     {
         // escapamos el html
         $this->patron = Tools::noHtml($this->patron);
+        $this->tipodoc = Tools::noHtml($this->tipodoc);
 
         if (empty($this->idempresa)) {
             $this->idempresa = Tools::settings('default', 'idempresa');

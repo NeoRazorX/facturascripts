@@ -23,6 +23,7 @@ use FacturaScripts\Core\Lib\Widget\WidgetAutocomplete;
 use FacturaScripts\Core\Lib\Widget\WidgetDatalist;
 use FacturaScripts\Core\Lib\Widget\WidgetFile;
 use FacturaScripts\Core\Lib\Widget\WidgetPassword;
+use FacturaScripts\Core\Lib\Widget\WidgetRadio;
 use FacturaScripts\Core\Lib\Widget\WidgetSelect;
 use FacturaScripts\Core\Lib\Widget\WidgetText;
 use FacturaScripts\Core\Lib\Widget\WidgetTextarea;
@@ -69,6 +70,42 @@ final class WidgetEscapeTest extends TestCase
     {
         $widget = new WidgetPassword($this->widgetData('password'));
         $this->assertEscaped($widget->edit($this->model()));
+    }
+
+    public function testRadioEscapesUnknownValueInList(): void
+    {
+        // en los listados, un valor que no está entre las opciones se pinta tal cual
+        $widget = new WidgetRadio($this->widgetData('radio'));
+        $widget->setValuesFromArrayKeys(['a' => 'A', 'b' => 'B']);
+        $this->assertEscaped($widget->tableCell($this->model()));
+        $this->assertEscaped($widget->plainText($this->model()));
+    }
+
+    public function testSelectEscapesOptionTitlesInList(): void
+    {
+        // los títulos de las opciones pueden venir de la base de datos sin limpiar
+        $widget = new WidgetSelect($this->widgetData('select'));
+        $widget->setValuesFromArrayKeys(['a' => self::PAYLOAD]);
+        $this->assertEscaped($widget->tableCell((object)['test' => 'a']));
+
+        $multiple = new WidgetSelect($this->widgetData('select', [], ['multiple' => 'true']));
+        $multiple->setValuesFromArrayKeys(['a' => self::PAYLOAD]);
+        $this->assertEscaped($multiple->tableCell((object)['test' => 'a']));
+    }
+
+    public function testSelectEscapesUnknownValueInList(): void
+    {
+        // sin source: se pinta el propio valor
+        $widget = new WidgetSelect($this->widgetData('select'));
+        $widget->setValuesFromArrayKeys(['a' => 'A', 'b' => 'B']);
+        $this->assertEscaped($widget->tableCell($this->model()));
+        $this->assertEscaped($widget->plainText($this->model()));
+
+        // con source: la descripción de un código que no existe es el propio código
+        $source = new WidgetSelect($this->widgetData('select', [
+            ['tag' => 'values', 'source' => 'paises', 'fieldcode' => 'codpais', 'fieldtitle' => 'nombre'],
+        ]));
+        $this->assertEscaped($source->tableCell($this->model()));
     }
 
     public function testSelectEscapesValueNotInOptions(): void

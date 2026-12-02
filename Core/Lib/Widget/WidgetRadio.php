@@ -344,13 +344,17 @@ class WidgetRadio extends BaseWidget
 
         if (null === $selected) {
             // value is not in $this->values
-            $selected = static::$codeModel->getDescription($this->source, $this->fieldcode, $this->value, $this->fieldtitle);
+            $selected = $this->source ?
+                static::$codeModel->getDescription($this->source, $this->fieldcode, $this->value, $this->fieldtitle) :
+                $this->value;
+
             $this->values[] = [
                 'value' => $this->value,
                 'title' => $selected
             ];
         }
 
-        return $selected;
+        // el valor o su descripción pueden venir de la base de datos sin limpiar
+        return Tools::noHtml((string)$selected);
     }
 }
