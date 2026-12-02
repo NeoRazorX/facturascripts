@@ -96,14 +96,15 @@ class AutocompleteFilter extends BaseFilter
             . '<div class="mb-3">'
             . '<div class="input-group">';
 
+        // a la derecha del campo: la lupa si no hay valor, o el botón para quitar el filtro si lo hay
         if ('' === $this->value || null === $this->value) {
-            $html .= '<span class="input-group-text">'
+            $addonHtml = '<span class="input-group-text">'
                 . '<i class="fa-solid fa-search fa-fw" aria-hidden="true"></i>'
                 . '</span>';
         } else {
-            $html .= '<button class="btn btn-spin-action btn-warning" type="button" onclick="this.form.' . $this->name()
-                . '.value = \'\'; this.form.onsubmit(); this.form.submit();">'
-                . '<i class="fa-solid fa-times fa-fw" aria-hidden="true"></i>'
+            $addonHtml = '<button class="input-group-text btn-spin-action" type="button" title="' . static::$i18n->trans('clear') . '"'
+                . ' onclick="this.form.' . $this->name() . '.value = \'\'; this.form.onsubmit(); this.form.submit();">'
+                . '<i class="fa-solid fa-delete-left fa-fw" aria-hidden="true"></i>'
                 . '</button>';
         }
 
@@ -111,6 +112,7 @@ class AutocompleteFilter extends BaseFilter
             . ' data-name="' . $this->name() . '" data-field="' . $this->field . '" data-source="' . $this->table . '" data-fieldcode="' . $this->fieldcode
             . '" data-fieldtitle="' . $this->fieldtitle . '" data-fieldsign="' . CodeModel::sign($this->table, $this->fieldcode, $this->fieldtitle)
             . '" placeholder = "' . $label . '" autocomplete="off" ' . $this->readonly() . '/>'
+            . $addonHtml
             . '</div>'
             . '</div>'
             . '</div>';
