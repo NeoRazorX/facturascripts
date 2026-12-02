@@ -34,6 +34,7 @@ use FacturaScripts\Dinamic\Lib\AssetManager;
 use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\Cliente;
 use FacturaScripts\Dinamic\Model\CodigoPostal;
+use FacturaScripts\Dinamic\Model\Contacto;
 use FacturaScripts\Dinamic\Model\RoleAccess;
 use FacturaScripts\Dinamic\Model\Variante;
 use Throwable;
@@ -72,6 +73,11 @@ abstract class SalesController extends PanelController
         if (empty($code)) {
             // empty identifier? Then sets initial parameters to the new record and return it
             $formData = $this->request->query->all();
+            if (false === $this->subjectAllowed($this->views[static::MAIN_VIEW_NAME]->model, $formData)) {
+                // no se inicia el documento con un cliente o contacto ajeno
+                Tools::log()->warning('access-denied');
+                unset($formData['codcliente'], $formData['idcontactofact'], $formData['idcontactoenv']);
+            }
             SalesHeaderHTML::apply($this->views[static::MAIN_VIEW_NAME]->model, $formData);
             SalesFooterHTML::apply($this->views[static::MAIN_VIEW_NAME]->model, $formData);
             return $this->views[static::MAIN_VIEW_NAME]->model;
@@ -206,6 +212,19 @@ abstract class SalesController extends PanelController
         if (
             false === empty($action) && false === empty($code)
             && false === $this->checkOwnerData($this->getModel())
+        ) {
+            $this->setTemplate(false);
+            Tools::log()->warning('access-denied');
+            $this->sendJsonWithLogs(['ok' => false]);
+            return false;
+        }
+
+        // control de acceso: el cliente y las direcciones llegan en los datos del formulario,
+        // y un usuario limitado a sus clientes no puede elegir los de otro agente
+        $formData = json_decode((string)$this->request->input('data', ''), true);
+        if (
+            false === empty($action) && is_array($formData)
+            && false === $this->subjectAllowed($this->getModel(), $formData)
         ) {
             $this->setTemplate(false);
             Tools::log()->warning('access-denied');
@@ -459,15 +478,8 @@ abstract class SalesController extends PanelController
     {
         $this->setTemplate(false);
 
-        // ¿El usuario tiene permiso para ver todos los clientes?
-        $showAll = false;
-        foreach (RoleAccess::allFromUser($this->user->nick, 'EditCliente') as $access) {
-            if (false === $access->onlyownerdata) {
-                $showAll = true;
-            }
-        }
         $where = [];
-        if ($this->permissions->onlyOwnerData && !$showAll) {
+        if ($this->onlyOwnCustomers()) {
             // Mantener alineado con OwnerDataTrait/getOwnerFilter si Cliente añade más criterios de propiedad.
             $where[] = Where::eq('codagente', $this->user->codagente);
             $where[] = Where::isNotNull('codagente');
@@ -759,6 +771,82 @@ abstract class SalesController extends PanelController
         $this->db()->commit();
         $this->sendJsonWithLogs(['ok' => true, 'newurl' => $model->url() . '&action=save-ok']);
         return false;
+    }
+
+    /**
+     * Indica si el cliente o el contacto es del agente del usuario.
+     *
+     * @param Cliente|Contacto $subject
+     */
+    private function isOwnSubject($subject): bool
+    {
+        return false === empty($this->user->codagente) && $subject->codagente === $this->user->codagente;
+    }
+
+    /**
+     * Indica si el usuario solo puede usar los clientes de su agente: tiene "solo datos propios"
+     * en esta página y ningún rol le deja ver todos los clientes.
+     */
+    private function onlyOwnCustomers(): bool
+    {
+        if (false === $this->permissions->onlyOwnerData) {
+            return false;
+        }
+
+        foreach (RoleAccess::allFromUser($this->user->nick, 'EditCliente') as $access) {
+            if (false === $access->onlyownerdata) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Comprueba que el cliente y las direcciones que llegan del formulario son del usuario,
+     * si está limitado a sus clientes. Los que ya tiene el documento no se comprueban:
+     * el acceso al documento se controla aparte.
+     */
+    private function subjectAllowed(SalesDocument $model, array $formData): bool
+    {
+        if (false === $this->onlyOwnCustomers()) {
+            return true;
+        }
+
+        $codcliente = (string)($formData['codcliente'] ?? '');
+        if ('' !== $codcliente && $codcliente !== (string)$model->codcliente) {
+            $cliente = new Cliente();
+            if ($cliente->load($codcliente) && false === $this->isOwnSubject($cliente)) {
+                return false;
+            }
+        }
+
+        // clientes ya validados: el del documento y el del formulario
+        $allowed = array_filter([(string)$model->codcliente, $codcliente]);
+        foreach (['idcontactofact', 'idcontactoenv'] as $field) {
+            $idcontacto = (string)($formData[$field] ?? '');
+            $contacto = new Contacto();
+            if ('' === $idcontacto || $idcontacto === (string)$model->{$field} || false === $contacto->load($idcontacto)) {
+                continue;
+            }
+
+            // una dirección de un cliente ya validado
+            if (in_array((string)$contacto->codcliente, $allowed, true)) {
+                continue;
+            }
+
+            // si la dirección es de otro cliente, manda el cliente; si no tiene, el contacto
+            $owner = $contacto;
+            $cliente = new Cliente();
+            if (false === empty($contacto->codcliente) && $cliente->load($contacto->codcliente)) {
+                $owner = $cliente;
+            }
+            if (false === $this->isOwnSubject($owner)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function emptySalesResponse(): array
