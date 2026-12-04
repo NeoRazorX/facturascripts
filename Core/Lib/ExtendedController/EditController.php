@@ -185,7 +185,7 @@ abstract class EditController extends PanelController
      */
     private function secondaryTabMainCodes($model): array
     {
-        if ($this->active === $this->mainTabName() || false === isset($this->views[$this->active])) {
+        if ($this->active === $this->mainTabName() || false === $this->hasTab((string)$this->active)) {
             return [];
         }
 
