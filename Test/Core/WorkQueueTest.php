@@ -359,6 +359,51 @@ final class WorkQueueTest extends TestCase
         $this->assertTrue($event->delete());
     }
 
+    public function testNewEventsWithLongParamsUseDifferentFiles(): void
+    {
+        $this->assertTrue(Tools::folderCheckOrCreate(Tools::folder('MyFiles', 'Tmp')));
+        $filesBefore = glob(Tools::folder('MyFiles', 'Tmp', 'work-event-*-params.json'));
+
+        // creamos dos eventos nuevos con parámetros grandes distintos, que se guardan en archivos
+        $params1 = ['data' => str_repeat('a', 6000)];
+        $event1 = new WorkEvent();
+        $event1->name = 'test-event';
+        $event1->value = 'test-value-1';
+        $event1->setParams($params1);
+        $this->assertTrue($event1->save());
+
+        $params2 = ['data' => str_repeat('b', 6000)];
+        $event2 = new WorkEvent();
+        $event2->name = 'test-event';
+        $event2->value = 'test-value-2';
+        $event2->setParams($params2);
+        $this->assertTrue($event2->save());
+
+        // cada evento tiene su propio archivo
+        $newFiles = array_diff(glob(Tools::folder('MyFiles', 'Tmp', 'work-event-*-params.json')), $filesBefore);
+        $this->assertCount(2, $newFiles);
+
+        // al recargarlos, cada uno conserva sus parámetros
+        $this->assertTrue($event1->load($event1->id));
+        $this->assertEquals($params1, $event1->params());
+        $this->assertTrue($event2->load($event2->id));
+        $this->assertEquals($params2, $event2->params());
+
+        // al volver a guardar un evento tras leer sus parámetros, no se crea otro archivo
+        $event1->done = true;
+        $this->assertTrue($event1->save());
+        $this->assertTrue($event1->load($event1->id));
+        $this->assertEquals($params1, $event1->params());
+        $this->assertCount(2, array_diff(glob(Tools::folder('MyFiles', 'Tmp', 'work-event-*-params.json')), $filesBefore));
+
+        // al eliminarlos, se eliminan sus archivos
+        $this->assertTrue($event1->delete());
+        $this->assertTrue($event2->delete());
+        foreach ($newFiles as $file) {
+            $this->assertFileDoesNotExist($file);
+        }
+    }
+
     public function testDeleteBeforeExtensionKeepsParamsFile(): void
     {
         // creamos un evento y le asignamos parámetros grandes, que se guardan en un archivo
