@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2023 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2023-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Test\Core;
 
+use FacturaScripts\Core\Plugins;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Translator;
 use PHPUnit\Framework\TestCase;
@@ -129,6 +130,51 @@ final class TranslatorTest extends TestCase
 
         // reconstruimos las traducciones de dinamic
         Translator::deploy();
+    }
+
+    public function testDeployCopiesSingleSource(): void
+    {
+        if (!empty(Plugins::enabled())) {
+            $this->markTestSkipped('There are enabled plugins.');
+        }
+
+        // sin plugins, cada idioma solo está en el core: el archivo de dinamic debe ser una copia
+        Translator::deploy();
+
+        foreach (['es_ES', 'en_EN'] as $lang) {
+            $this->assertFileEquals(
+                Tools::folder('Core', 'Translation', $lang . '.json'),
+                Tools::folder('Dinamic', 'Translation', $lang . '.json')
+            );
+        }
+    }
+
+    public function testDinamicReplacesCore(): void
+    {
+        Translator::deploy();
+        Translator::reload();
+
+        $translator = new Translator('es_ES');
+        $accounting = $translator->trans('accounting');
+        $this->assertNotEquals('accounting', $accounting);
+
+        // dejamos una única traducción en dinamic
+        $file = Tools::folder('Dinamic', 'Translation', 'es_ES.json');
+        file_put_contents($file, json_encode(['customer' => 'Cliente - test dinamic']));
+        Translator::reload();
+
+        // si existe el archivo de dinamic, el del core no se carga
+        $this->assertEquals('Cliente - test dinamic', $translator->trans('customer'));
+        $this->assertEquals('accounting', $translator->trans('accounting'));
+
+        // sin el archivo de dinamic, se cargan las traducciones del core
+        unlink($file);
+        Translator::reload();
+        $this->assertEquals($accounting, $translator->trans('accounting'));
+
+        // reconstruimos las traducciones de dinamic
+        Translator::deploy();
+        Translator::reload();
     }
 
     public function testFolderMyFiles(): void

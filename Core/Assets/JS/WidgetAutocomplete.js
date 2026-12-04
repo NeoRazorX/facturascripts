@@ -16,6 +16,23 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+function widgetAutocompleteClear(button) {
+    // quita el valor seleccionado sin enviar el formulario
+    var group = button.closest(".input-group");
+    var input = group.querySelector("input[data-field]");
+    button.form.elements[input.dataset.field].value = "";
+    input.value = "";
+
+    // sin valor, en lugar del botón se muestra la lupa
+    var icon = document.createElement("span");
+    icon.className = "input-group-text";
+    icon.innerHTML = '<i class="fa-solid fa-search fa-fw"></i>';
+    group.replaceChild(icon, button);
+
+    input.focus();
+    return false;
+}
+
 function widgetAutocompleteGetData(formId, formData, term) {
     var rawForm = $("form[id=" + formId + "]").serializeArray();
     $.each(rawForm, function (i, input) {

@@ -32,7 +32,7 @@
     "ext-zip": "*",
     "mk-j/php_xlsxwriter": "0.39",
     "parsecsv/php-parsecsv": "1.*",
-    "phpmailer/phpmailer": "6.*",
+    "phpmailer/phpmailer": "^7.4",
     "rospdf/pdf-php": "0.12.*",
     "twig/twig": "3.*",
     "globalcitizen/php-iban": "4.*",

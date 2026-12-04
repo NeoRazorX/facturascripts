@@ -19,6 +19,9 @@
 
 namespace FacturaScripts\Core\Lib\AjaxForms;
 
+use FacturaScripts\Core\DataSrc\Fabricantes;
+use FacturaScripts\Core\DataSrc\Familias;
+use FacturaScripts\Core\DataSrc\Impuestos;
 use FacturaScripts\Core\DataSrc\Paises;
 use FacturaScripts\Core\DataSrc\Series;
 use FacturaScripts\Core\Lib\Calculator;
@@ -31,8 +34,11 @@ use FacturaScripts\Core\Model\Base\SalesDocumentLine;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\AssetManager;
+use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\Cliente;
 use FacturaScripts\Dinamic\Model\CodigoPostal;
+use FacturaScripts\Dinamic\Model\Contacto;
+use FacturaScripts\Dinamic\Model\Producto;
 use FacturaScripts\Dinamic\Model\RoleAccess;
 use FacturaScripts\Dinamic\Model\Variante;
 use Throwable;
@@ -71,6 +77,11 @@ abstract class SalesController extends PanelController
         if (empty($code)) {
             // empty identifier? Then sets initial parameters to the new record and return it
             $formData = $this->request->query->all();
+            if (false === $this->subjectAllowed($this->views[static::MAIN_VIEW_NAME]->model, $formData)) {
+                // no se inicia el documento con un cliente o contacto ajeno
+                Tools::log()->warning('access-denied');
+                unset($formData['codcliente'], $formData['idcontactofact'], $formData['idcontactoenv']);
+            }
             SalesHeaderHTML::apply($this->views[static::MAIN_VIEW_NAME]->model, $formData);
             SalesFooterHTML::apply($this->views[static::MAIN_VIEW_NAME]->model, $formData);
             return $this->views[static::MAIN_VIEW_NAME]->model;
@@ -156,6 +167,9 @@ abstract class SalesController extends PanelController
         AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
         AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
 
+        // sugerencias del campo ciudad
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/DocumentCitySearch.js');
+
         SalesHeaderHTML::assets();
         SalesLineHTML::assets();
         SalesFooterHTML::assets();
@@ -209,6 +223,19 @@ abstract class SalesController extends PanelController
             return false;
         }
 
+        // control de acceso: el cliente y las direcciones llegan en los datos del formulario,
+        // y un usuario limitado a sus clientes no puede elegir los de otro agente
+        $formData = json_decode((string)$this->request->input('data', ''), true);
+        if (
+            false === empty($action) && is_array($formData)
+            && false === $this->subjectAllowed($this->getModel(), $formData)
+        ) {
+            $this->setTemplate(false);
+            Tools::log()->warning('access-denied');
+            $this->sendJsonWithLogs(['ok' => false]);
+            return false;
+        }
+
         switch ($action) {
             case 'add-file':
                 return $this->addFileAction();
@@ -231,11 +258,17 @@ abstract class SalesController extends PanelController
             case 'create-customer':
                 return $this->createCustomerAction();
 
+            case 'create-product':
+                return $this->createProductAction();
+
             case 'delete-file':
                 return $this->deleteFileAction();
 
             case 'edit-file':
                 return $this->editFileAction();
+
+            case 'find-city':
+                return $this->findCityAction();
 
             case 'find-customer':
                 return $this->findCustomerAction();
@@ -383,6 +416,118 @@ abstract class SalesController extends PanelController
         return false;
     }
 
+    /**
+     * Crea un producto desde el modal de productos y lo añade como nueva línea del documento.
+     */
+    protected function createProductAction(): bool
+    {
+        $this->setTemplate(false);
+
+        if (false === $this->user->can('EditProducto', 'update')) {
+            Tools::log()->warning('not-allowed-modify');
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        if (false === $this->validateFormToken()) {
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        $formData = json_decode($this->request->input('data'), true);
+        if (false === is_array($formData)) {
+            Tools::log()->warning('invalid-request');
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        $fields = [];
+        foreach (['descripcion', 'referencia', 'codimpuesto', 'codfamilia', 'codfabricante'] as $field) {
+            $value = $formData['newproduct_' . $field] ?? '';
+            if (false === is_string($value)) {
+                Tools::log()->warning('invalid-request');
+                $this->sendJsonWithLogs($this->emptySalesResponse());
+                return false;
+            }
+
+            $fields[$field] = trim($value);
+        }
+
+        $prices = [];
+        foreach (['coste', 'precio'] as $field) {
+            $value = $formData['newproduct_' . $field] ?? '';
+            if ($value === '' || $value === null) {
+                $prices[$field] = 0.0;
+                continue;
+            }
+
+            if (false === is_numeric($value) || (float)$value < 0) {
+                Tools::log()->warning('invalid-request');
+                $this->sendJsonWithLogs($this->emptySalesResponse());
+                return false;
+            }
+
+            $prices[$field] = (float)$value;
+        }
+
+        if (
+            $fields['descripcion'] === ''
+            || $fields['codimpuesto'] === '' || false === Impuestos::get($fields['codimpuesto'])->exists()
+            || ($fields['codfamilia'] !== '' && false === Familias::get($fields['codfamilia'])->exists())
+            || ($fields['codfabricante'] !== '' && false === Fabricantes::get($fields['codfabricante'])->exists())
+        ) {
+            Tools::log()->warning('invalid-request');
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        $product = new Producto();
+        $product->codfabricante = $fields['codfabricante'] === '' ? null : $fields['codfabricante'];
+        $product->codfamilia = $fields['codfamilia'] === '' ? null : $fields['codfamilia'];
+        $product->codimpuesto = $fields['codimpuesto'];
+        $product->descripcion = $fields['descripcion'];
+        $product->precio = $prices['precio'];
+        $product->referencia = $fields['referencia'];
+
+        $this->db()->beginTransaction();
+        try {
+            if (false === $product->save() || false === $this->saveNewProductCost($product, $prices['coste'])) {
+                $this->db()->rollback();
+                $this->sendJsonWithLogs($this->emptySalesResponse());
+                return false;
+            }
+
+            $this->db()->commit();
+        } catch (Throwable $e) {
+            $this->db()->rollback();
+            Tools::log()->error($e->getMessage());
+            $this->sendJsonWithLogs($this->emptySalesResponse());
+            return false;
+        }
+
+        // añadimos el nuevo producto al documento
+        $formData['action'] = 'add-product';
+        $formData['selectedLine'] = $product->referencia;
+
+        $model = $this->getModel();
+        $lines = $model->getLines();
+        SalesHeaderHTML::apply($model, $formData);
+        SalesFooterHTML::apply($model, $formData);
+        SalesLineHTML::apply($model, $lines, $formData);
+        Calculator::calculate($model, $lines, false);
+
+        $this->sendJsonWithLogs([
+            'productCreated' => true,
+            'footer' => SalesFooterHTML::render($model),
+            'header' => SalesHeaderHTML::render($model),
+            'lines' => SalesLineHTML::render($lines, $model),
+            'linesMap' => [],
+            'multireqtoken' => $this->multiRequestProtection->newToken(),
+            'products' => '',
+        ]);
+        return false;
+    }
+
     private function canCreateCustomer(): bool
     {
         if (false === $this->user->can('EditCliente', 'update')) {
@@ -437,19 +582,23 @@ abstract class SalesController extends PanelController
         $this->exportManager->show($this->response);
     }
 
+    /**
+     * Devuelve las ciudades que coinciden con el texto indicado,
+     * para sugerirlas en el campo ciudad del documento.
+     */
+    protected function findCityAction(): bool
+    {
+        $this->setTemplate(false);
+        $this->response->json(Ciudad::findNames((string)$this->request->queryOrInput('query', '')));
+        return false;
+    }
+
     protected function findCustomerAction(): bool
     {
         $this->setTemplate(false);
 
-        // ¿El usuario tiene permiso para ver todos los clientes?
-        $showAll = false;
-        foreach (RoleAccess::allFromUser($this->user->nick, 'EditCliente') as $access) {
-            if (false === $access->onlyownerdata) {
-                $showAll = true;
-            }
-        }
         $where = [];
-        if ($this->permissions->onlyOwnerData && !$showAll) {
+        if ($this->onlyOwnCustomers()) {
             // Mantener alineado con OwnerDataTrait/getOwnerFilter si Cliente añade más criterios de propiedad.
             $where[] = Where::eq('codagente', $this->user->codagente);
             $where[] = Where::isNotNull('codagente');
@@ -644,6 +793,25 @@ abstract class SalesController extends PanelController
         return true;
     }
 
+    /**
+     * Guarda el precio de coste del producto recién creado en sus variantes.
+     */
+    protected function saveNewProductCost(Producto $product, float $cost): bool
+    {
+        if ($cost <= 0) {
+            return true;
+        }
+
+        foreach ($product->getVariants() as $variant) {
+            $variant->coste = $cost;
+            if (false === $variant->save()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     protected function savePaidAction(): bool
     {
         $this->setTemplate(false);
@@ -743,10 +911,87 @@ abstract class SalesController extends PanelController
         return false;
     }
 
+    /**
+     * Indica si el cliente o el contacto es del agente del usuario.
+     *
+     * @param Cliente|Contacto $subject
+     */
+    private function isOwnSubject($subject): bool
+    {
+        return false === empty($this->user->codagente) && $subject->codagente === $this->user->codagente;
+    }
+
+    /**
+     * Indica si el usuario solo puede usar los clientes de su agente: tiene "solo datos propios"
+     * en esta página y ningún rol le deja ver todos los clientes.
+     */
+    private function onlyOwnCustomers(): bool
+    {
+        if (false === $this->permissions->onlyOwnerData) {
+            return false;
+        }
+
+        foreach (RoleAccess::allFromUser($this->user->nick, 'EditCliente') as $access) {
+            if (false === $access->onlyownerdata) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Comprueba que el cliente y las direcciones que llegan del formulario son del usuario,
+     * si está limitado a sus clientes. Los que ya tiene el documento no se comprueban:
+     * el acceso al documento se controla aparte.
+     */
+    private function subjectAllowed(SalesDocument $model, array $formData): bool
+    {
+        if (false === $this->onlyOwnCustomers()) {
+            return true;
+        }
+
+        $codcliente = (string)($formData['codcliente'] ?? '');
+        if ('' !== $codcliente && $codcliente !== (string)$model->codcliente) {
+            $cliente = new Cliente();
+            if ($cliente->load($codcliente) && false === $this->isOwnSubject($cliente)) {
+                return false;
+            }
+        }
+
+        // clientes ya validados: el del documento y el del formulario
+        $allowed = array_filter([(string)$model->codcliente, $codcliente]);
+        foreach (['idcontactofact', 'idcontactoenv'] as $field) {
+            $idcontacto = (string)($formData[$field] ?? '');
+            $contacto = new Contacto();
+            if ('' === $idcontacto || $idcontacto === (string)$model->{$field} || false === $contacto->load($idcontacto)) {
+                continue;
+            }
+
+            // una dirección de un cliente ya validado
+            if (in_array((string)$contacto->codcliente, $allowed, true)) {
+                continue;
+            }
+
+            // si la dirección es de otro cliente, manda el cliente; si no tiene, el contacto
+            $owner = $contacto;
+            $cliente = new Cliente();
+            if (false === empty($contacto->codcliente) && $cliente->load($contacto->codcliente)) {
+                $owner = $cliente;
+            }
+            if (false === $this->isOwnSubject($owner)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function emptySalesResponse(): array
     {
         return [
             'customerCreated' => false,
+            'productCreated' => false,
             'footer' => '',
             'header' => '',
             'lines' => '',

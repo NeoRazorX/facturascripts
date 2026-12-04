@@ -216,6 +216,19 @@ final class UploadedFile
     }
 
     /**
+     * Indica si un nombre de fichero tiene una extensión bloqueada por ser ejecutable como PHP.
+     *
+     * El nombre se normaliza antes de comprobarlo: los espacios, caracteres de control y puntos
+     * finales se descartan, porque desaparecen al guardar el fichero ("shell.php " acaba siendo
+     * "shell.php").
+     */
+    public static function isBlockedFileName(string $fileName): bool
+    {
+        $name = rtrim(str_replace("\0", '', $fileName), " \t\n\r\x0B.");
+        return in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), self::BLOCKED_EXTENSIONS, true);
+    }
+
+    /**
      * Indica si el fichero proviene realmente de un upload HTTP.
      *
      * En modo `$test` siempre devuelve true, lo que permite simular subidas en pruebas
@@ -298,7 +311,7 @@ final class UploadedFile
         }
 
         $destinyName = self::sanitizeFileName($destinyName);
-        if ('' === $destinyName) {
+        if ('' === $destinyName || self::isBlockedFileName($destinyName)) {
             return false;
         }
 
@@ -330,7 +343,7 @@ final class UploadedFile
 
         $targetDir = dirname($targetPath);
         $targetName = self::sanitizeFileName($targetPath);
-        if ('' === $targetName) {
+        if ('' === $targetName || self::isBlockedFileName($targetName)) {
             return false;
         }
 
@@ -391,7 +404,7 @@ final class UploadedFile
     {
         $fileName = str_replace("\0", '', $fileName);
         $fileName = str_replace('\\', '/', $fileName);
-        $fileName = basename($fileName);
+        $fileName = trim(basename($fileName));
 
         return in_array($fileName, ['.', '..'], true) ? '' : $fileName;
     }
@@ -399,6 +412,6 @@ final class UploadedFile
     /** Indica si la extensión del fichero está en la lista negra de extensiones ejecutables como PHP. */
     private function hasBlockedExtension(): bool
     {
-        return in_array(strtolower($this->extension()), self::BLOCKED_EXTENSIONS, true);
+        return self::isBlockedFileName($this->name ?? '');
     }
 }

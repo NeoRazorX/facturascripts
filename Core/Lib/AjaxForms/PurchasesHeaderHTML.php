@@ -25,7 +25,6 @@ use FacturaScripts\Core\DataSrc\Provincias;
 use FacturaScripts\Core\Model\Base\PurchaseDocument;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Tools;
-use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\Pais;
 use FacturaScripts\Dinamic\Model\Proveedor;
 
@@ -265,13 +264,9 @@ class PurchasesHeaderHTML
             'disabled=""';
 
         if ($model->editable) {
-            $list = 'list="purchases-ciudades"';
-            $dataList = '<datalist id="purchases-ciudades">';
-
-            foreach (Ciudad::all([], ['ciudad' => 'ASC'], 0, 0) as $ciudad) {
-                $dataList .= '<option value="' . Tools::noHtml($ciudad->ciudad) . '">' . Tools::noHtml($ciudad->ciudad) . '</option>';
-            }
-            $dataList .= '</datalist>';
+            // las sugerencias se piden al escribir, con la acción find-city
+            $list = 'list="purchases-ciudades" oninput="return documentCitySearch(this);"';
+            $dataList = '<datalist id="purchases-ciudades"></datalist>';
         }
 
         return '<div class="col-sm-' . $size . '">'

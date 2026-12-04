@@ -1,6 +1,6 @@
 /*!
  * This file is part of FacturaScripts
- * Copyright (C) 2020-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2020-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -51,7 +51,7 @@ $(document).ready(function () {
                 $.ajax({
                     method: "POST",
                     url,
-                    data: {orden},
+                    data: {orden, multireqtoken: $('input[name="multireqtoken"]').first().val()},
                     dataType: "json",
                     success: function (data) {
                         if (data.status !== 'ok') {

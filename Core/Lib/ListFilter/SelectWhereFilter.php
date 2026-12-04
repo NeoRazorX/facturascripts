@@ -48,7 +48,7 @@ class SelectWhereFilter extends SelectFilter
         $html = '';
         foreach ($this->values as $key => $data) {
             $extra = ('' != $this->value && $key == $this->value) ? ' selected' : '';
-            $html .= '<option value="' . $key . '"' . $extra . '>' . $data['label'] . '</option>';
+            $html .= '<option value="' . $this->escapeHtml($key) . '"' . $extra . '>' . $this->escapeHtml($data['label']) . '</option>';
         }
 
         return $html;

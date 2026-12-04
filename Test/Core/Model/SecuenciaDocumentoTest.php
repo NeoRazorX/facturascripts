@@ -593,6 +593,26 @@ final class SecuenciaDocumentoTest extends TestCase
         $this->assertFalse($sequence->save());
     }
 
+    public function testHtmlOnTipodoc(): void
+    {
+        // creamos una secuencia con html en el tipo de documento
+        $sequence = new SecuenciaDocumento();
+        $sequence->codserie = 'A';
+        $sequence->idempresa = 1;
+        $sequence->longnumero = 6;
+        $sequence->numero = 1;
+        $sequence->patron = '{SERIE}{NUM}';
+        $sequence->tipodoc = '<test>';
+        $sequence->usarhuecos = false;
+        $this->assertTrue($sequence->save(), 'document-sequence-cant-save');
+
+        // comprobamos que el html se ha escapado
+        $this->assertEquals('&lt;test&gt;', $sequence->tipodoc, 'html-not-escaped-on-tipodoc');
+
+        // eliminamos
+        $this->assertTrue($sequence->delete(), 'document-sequence-cant-delete');
+    }
+
     public function testDisablePatternTest(): void
     {
         // creamos una empresa

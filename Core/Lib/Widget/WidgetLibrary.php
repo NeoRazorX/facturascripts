@@ -287,7 +287,7 @@ class WidgetLibrary extends BaseWidget
             . '<div class="col-6">' . $this->renderSortFilter() . '</div>'
             . '</div>'
             . '<div id="list_' . $this->id . '" class="row g-3 pt-3">'
-            . $this->renderFileList([], $this->value, $this->id)
+            . $this->renderFileList([], is_numeric($this->value) ? (int)$this->value : null, $this->id)
             . '</div>'
             . '</div>'
             . '<div class="modal-footer flex-column align-items-stretch p-3">'

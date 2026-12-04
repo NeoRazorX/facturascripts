@@ -87,6 +87,21 @@
         return salesFormAction('create-customer', '0');
     }
 
+    function createProductFromSales() {
+        const modal = document.getElementById('newProductModal');
+        if (modal === null) {
+            return false;
+        }
+
+        for (const input of modal.querySelectorAll('input, select, textarea')) {
+            if (false === input.reportValidity()) {
+                return false;
+            }
+        }
+
+        return salesFormAction('create-product', '0');
+    }
+
     function newCustomerKeyDown(event) {
         // al pulsar intro en un campo del modal, guardamos el cliente como con el botón guardar
         if (event.key !== 'Enter' || event.repeat || event.isComposing || event.target.tagName !== 'INPUT') {
@@ -102,6 +117,17 @@
         }
 
         createCustomerFromSales();
+        return false;
+    }
+
+    function newProductKeyDown(event) {
+        // al pulsar intro en un campo del modal (salvo en la descripción), guardamos el producto
+        if (event.key !== 'Enter' || event.repeat || event.isComposing || event.target.tagName !== 'INPUT') {
+            return true;
+        }
+
+        event.preventDefault();
+        createProductFromSales();
         return false;
     }
 
@@ -182,6 +208,27 @@
         return false;
     }
 
+    function showNewProductModal() {
+        $('#findProductModal').one('hidden.bs.modal', function () {
+            // si no se ha escrito descripción, proponemos el texto buscado
+            const description = document.getElementById('newProductDescription');
+            if (description.value.trim() === '') {
+                description.value = document.forms['salesForm']['fp_query'].value.trim();
+            }
+            $('#newProductModal').modal('show');
+            description.focus();
+        }).modal('hide');
+        return false;
+    }
+
+    function showProductModal() {
+        $('#newProductModal').one('hidden.bs.modal', function () {
+            $('#findProductModal').modal('show');
+            $('#productModalInput').focus();
+        }).modal('hide');
+        return false;
+    }
+
     function salesFormAction(action, selectedLine) {
         animateSpinner('add');
         $('#headerModal').modal('hide');
@@ -242,6 +289,18 @@
                 document.getElementById('newCustomerCityList').innerHTML = '';
                 delete document.getElementById('newCustomerPostalCode').dataset.pending;
             }
+            if (data.productCreated === true) {
+                $('#newProductModal').modal('hide');
+                document.getElementById('newProductModal').querySelectorAll('input, select, textarea').forEach(function (input) {
+                    if (input.tagName === 'SELECT') {
+                        Array.from(input.options).forEach(function (option) {
+                            option.selected = option.defaultSelected;
+                        });
+                    } else {
+                        input.value = input.defaultValue;
+                    }
+                });
+            }
             if (data.header !== '') {
                 document.getElementById("salesFormHeader").innerHTML = data.header;
             }
@@ -268,6 +327,7 @@
             }
             switch (document.forms['salesForm']['action'].value) {
                 case 'add-product':
+                case 'create-product':
                 case 'fast-product':
                     $(".doc-line-qty:last").select();
                     break;

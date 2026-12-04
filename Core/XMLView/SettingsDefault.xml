@@ -80,7 +80,7 @@
                 <widget type="checkbox" fieldname="validate_iban"/>
             </column>
         </group>
-        <group name="numericformat" title="numeric-formats" icon="fa-solid fa-info-circle" numcolumns="12">
+        <group name="numericformat" title="numeric-formats" description="desc-settings-numeric-formats" icon="fa-solid fa-info-circle" numcolumns="12">
             <column name="decimals" description="control-panel-decimal-warning" numcolumns="3" order="100">
                 <widget type="select" fieldname="decimals" icon="fa-solid fa-calculator" required="true">
                     <values start="0" end="6" step="1"/>
@@ -107,7 +107,7 @@
                 </widget>
             </column>
         </group>
-        <group name="products" title="products" icon="fa-solid fa-cubes" valign="bottom" numcolumns="12">
+        <group name="products" title="products" description="desc-settings-products" icon="fa-solid fa-cubes" valign="bottom" numcolumns="12">
             <column name="cost-price-policy" numcolumns="3" order="100">
                 <widget type="select" fieldname="costpricepolicy" translate="true">
                     <values title="last-purchase-price">last-price</values>
@@ -123,7 +123,7 @@
                 <widget type="checkbox" fieldname="ventasinstock"/>
             </column>
         </group>
-        <group name="documents" title="documents" icon="fa-solid fa-copy" valign="bottom" numcolumns="12">
+        <group name="documents" title="documents" description="desc-settings-documents" icon="fa-solid fa-copy" valign="bottom" numcolumns="12">
             <column name="tax-calculation-method" numcolumns="3" order="100">
                 <widget type="select" fieldname="taxcalculationmethod" translate="true" required="true">
                     <values title="classic-tax-method">classic</values>
@@ -146,7 +146,7 @@
                 <widget type="number" fieldname="levelbenefitsales" min="0" max="99" decimal="0" step="1" required="true"/>
             </column>
         </group>
-        <group name="advanced" title="advanced" icon="fa-solid fa-database" valign="bottom" numcolumns="12">
+        <group name="advanced" title="advanced" description="desc-settings-advanced" icon="fa-solid fa-database" valign="bottom" numcolumns="12">
             <column name="url" numcolumns="3" order="100">
                 <widget type="link" fieldname="site_url"/>
             </column>

@@ -173,8 +173,7 @@ class User extends ModelClass
         // si es admin, tiene acceso completo
         if ($this->admin) {
             // comprobamos si la página existe y si el permiso a comprobar no es only-owner-data
-            $page = new DinPage();
-            return $page->load($pageName) && $permission != 'only-owner-data';
+            return DinPage::nameExists($pageName) && $permission != 'only-owner-data';
         }
 
         // si no es admin, comprobamos si tiene acceso a la página

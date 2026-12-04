@@ -197,7 +197,8 @@ class EditTarifa extends EditController
 
         $customer = new Cliente();
         foreach ($codes as $cod) {
-            if ($customer->load($cod)) {
+            // con solo datos propios, no se cambian los clientes de otro agente
+            if ($customer->load($cod) && $this->checkOwnerData($customer)) {
                 $customer->codtarifa = null;
                 $customer->save();
             }
@@ -245,6 +246,10 @@ class EditTarifa extends EditController
         $code = $this->request->input('setcustomerrate');
         if (empty($code) || false === $customer->load($code)) {
             Tools::log()->warning('customer-not-found', ['%customer%' => $code]);
+            return;
+        } elseif (false === $this->checkOwnerData($customer)) {
+            // con solo datos propios, no se cambian los clientes de otro agente
+            Tools::log()->warning('not-allowed-modify');
             return;
         }
 

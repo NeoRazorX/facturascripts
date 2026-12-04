@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2013-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2013-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Core\Model;
 
+use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
@@ -63,6 +64,19 @@ class Page extends ModelClass
     public function install(): string
     {
         return 'INSERT INTO ' . static::tableName() . " (name,title) VALUES ('Wizard','Wizard');";
+    }
+
+    /**
+     * Indica si existe una página con ese nombre. Los nombres se leen una sola vez y se guardan
+     * en caché, que clearCache() vacía al guardar o eliminar una página.
+     */
+    public static function nameExists(string $name): bool
+    {
+        $names = Cache::withMemory()->remember('model-Page-names', function () {
+            return static::table()->array('name', 'name');
+        });
+
+        return isset($names[$name]);
     }
 
     public static function primaryColumn(): string

@@ -53,19 +53,21 @@
     <div class="{{ currentView.settings.card ? 'card shadow' : '' }}">
         <div class="{{ currentView.settings.card ? 'card-body' : 'container-fluid' }}">
             <div class="row">
-                <div class="col-12 text-end">
+                <div class="col">
                     {# -- Row statistics -- #}
                     {% if fsc.hasData %}
                         {% set row = currentView.getRow('statistics') %}
-                        {{ row.render(fsc) | raw }}
+                        {{ row.render(fsc, true) | raw }}
                     {% endif %}
-                    {% if fsc.hasData and fieldCount > 30 and currentView.settings.btnSave %}
+                </div>
+                {% if fsc.hasData and fieldCount > 30 and currentView.settings.btnSave %}
+                    <div class="col-auto text-end">
                         <button class="btn btn-sm btn-primary" type="submit">
                             <i class="fa-solid fa-save fa-fw" aria-hidden="true"></i>
                             <span class="d-none d-sm-inline-block">{{ trans('save') }}</span>
                         </button>
-                    {% endif %}
-                </div>
+                    </div>
+                {% endif %}
             </div>
             <div class="row">
                 {% for group in currentView.getColumns() %}

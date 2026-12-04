@@ -48,8 +48,9 @@ trait CommonSalesPurchases
     {
         $user = Session::user();
 
-        // si el usuario no existe, devolvemos false
-        if (false === $user->exists()) {
+        // si no hay usuario en la sesión, devolvemos false. El de la sesión ya se cargó de la base de datos
+        // al autenticar: no lo comprobamos otra vez, porque esto se ejecuta en cada línea del documento
+        if (empty($user->nick)) {
             return false;
         }
 

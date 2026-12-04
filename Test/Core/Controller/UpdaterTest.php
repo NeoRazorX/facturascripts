@@ -22,7 +22,9 @@ namespace FacturaScripts\Test\Core\Controller;
 use FacturaScripts\Core\Controller\Updater;
 use FacturaScripts\Core\Internal\Forja;
 use FacturaScripts\Core\Internal\Plugin;
+use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Kernel;
+use FacturaScripts\Core\Request;
 use FacturaScripts\Core\Tools;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
@@ -66,6 +68,37 @@ final class UpdaterTest extends TestCase
 
         $this->assertFileDoesNotExist($pendingFile);
         $this->assertFileExists(Tools::folder('Dinamic', 'Model', 'Empresa.php'));
+    }
+
+    public function testPostUpdateNeedsTokenUnlessCoreWasUpdated(): void
+    {
+        $versionFile = Tools::folder('MyFiles', Updater::DEPLOYED_VERSION_FILE);
+        $backup = file_exists($versionFile) ? file_get_contents($versionFile) : null;
+
+        try {
+            // sin versión desplegada, o con una anterior, se acaba de actualizar el núcleo:
+            // la redirección la generó la versión anterior, sin token
+            if (file_exists($versionFile)) {
+                unlink($versionFile);
+            }
+            $this->assertTrue($this->canPostUpdate([]));
+            file_put_contents($versionFile, (string)(Kernel::version() - 1));
+            $this->assertTrue($this->canPostUpdate([]));
+
+            // con la versión actual ya desplegada, se exige el token del formulario
+            file_put_contents($versionFile, (string)Kernel::version());
+            $this->assertFalse($this->canPostUpdate([]));
+            $this->assertFalse($this->canPostUpdate(['multireqtoken' => 'invalid']));
+            $this->assertFalse($this->canPostUpdate(['maintenance' => 'invalid']));
+            $this->assertTrue($this->canPostUpdate([], true));
+        } finally {
+            if (null === $backup) {
+                unlink($versionFile);
+            } else {
+                file_put_contents($versionFile, $backup);
+            }
+            MiniLog::clear();
+        }
     }
 
     public function testObsoletePluginIsNotUpdated(): void
@@ -132,6 +165,20 @@ final class UpdaterTest extends TestCase
             'maxcore' => null,
             'min_php' => $minPhp,
         ];
+    }
+
+    private function canPostUpdate(array $query, bool $withToken = false): bool
+    {
+        $controller = new Updater('Updater');
+        if ($withToken) {
+            $query['multireqtoken'] = $controller->multiRequestProtection->newToken();
+        }
+        $controller->request = new Request(['query' => $query]);
+
+        $method = new ReflectionMethod(Updater::class, 'canPostUpdate');
+        $method->setAccessible(true);
+
+        return $method->invoke($controller);
     }
 
     private function coreItems(): array

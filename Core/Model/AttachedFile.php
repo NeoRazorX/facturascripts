@@ -24,6 +24,7 @@ use FacturaScripts\Core\Lib\MyFilesToken;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\UploadedFile;
 use finfo;
 
 /**
@@ -97,12 +98,20 @@ class AttachedFile extends ModelClass
         return FS_FOLDER . '/' . $this->path;
     }
 
-    public static function getStorageLimit(): int
+    /**
+     * Devuelve el límite de almacenamiento en bytes, o 0 si no hay límite.
+     * En sistemas de 32 bits es float a partir de 2 GB.
+     */
+    public static function getStorageLimit(): int|float
     {
         return Tools::config('storage_limit', 0);
     }
 
-    public static function getStorageUsed(array $exclude = []): int
+    /**
+     * Devuelve el espacio ocupado en bytes. En sistemas de 32 bits es float a partir de 2 GB,
+     * igual que Tools::folderSize().
+     */
+    public static function getStorageUsed(array $exclude = []): int|float
     {
         return Cache::remember(self::STORAGE_USED_KEY, function () use ($exclude) {
             $size = 0;
@@ -302,7 +311,14 @@ class AttachedFile extends ModelClass
             return false;
         }
 
+        // la extensión se comprueba sobre el nombre ya normalizado, que es el que se guarda en disco
         $this->filename = $this->fixFileName($this->path);
+        if (UploadedFile::isBlockedFileName($this->filename)) {
+            Tools::log()->error('unsafe-file');
+            unlink(FS_FOLDER . '/MyFiles/' . $this->path);
+            return false;
+        }
+
         $newFolder = 'MyFiles/' . date('Y/m', strtotime($this->date));
         $newFolderPath = FS_FOLDER . '/' . $newFolder;
         if (false === Tools::folderCheckOrCreate($newFolderPath)) {

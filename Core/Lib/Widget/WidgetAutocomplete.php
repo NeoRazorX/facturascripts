@@ -74,24 +74,17 @@ class WidgetAutocomplete extends WidgetSelect
         $inputHtml = $this->inputHtml();
         $labelHtml = '<label class="mb-0">' . $this->onclickHtml(Tools::trans($title), $titleurl) . '</label>';
 
-        if ('' === $this->value || null === $this->value) {
-            return '<input type="hidden" name="' . $this->fieldname . '" value="' . $this->escapeHtml($this->value) . '"/>'
-                . '<div class="mb-3">'
-                . $labelHtml
-                . '<div class="input-group">'
-                . '<span class="input-group-text"><i class="fa-solid fa-search fa-fw"></i></span>'
-                . $inputHtml
-                . '</div>'
-                . $descriptionHtml
-                . '</div>';
-        }
+        // a la derecha del campo: la lupa si no hay valor, o el botón para quitarlo si lo hay
+        $addonHtml = '' === $this->value || null === $this->value ?
+            '<span class="input-group-text"><i class="fa-solid fa-search fa-fw"></i></span>' :
+            $this->inputGroupClearBtn();
 
         return '<input type="hidden" name="' . $this->fieldname . '" value="' . $this->escapeHtml($this->value) . '"/>'
             . '<div class="mb-3">'
             . $labelHtml
             . '<div class="input-group">'
-            . $this->inputGroupClearBtn()
             . $inputHtml
+            . $addonHtml
             . '</div>'
             . $descriptionHtml
             . '</div>';
@@ -137,9 +130,10 @@ class WidgetAutocomplete extends WidgetSelect
             return '<span class="input-group-text"><i class="fa-solid fa-search fa-fw"></i></span>';
         }
 
-        return '<button class="btn btn-spin-action btn-warning" type="button" onclick="this.form.' . $this->fieldname
-            . '.value = \'\'; this.form.onsubmit(); this.form.submit();">'
-            . '<i class="fa-solid fa-times" aria-hidden="true"></i>'
+        // quita el valor sin enviar el formulario: el cambio se guarda cuando el usuario pulse guardar
+        return '<button class="input-group-text" type="button" title="' . Tools::trans('clear') . '"'
+            . ' onclick="return widgetAutocompleteClear(this);">'
+            . '<i class="fa-solid fa-delete-left fa-fw" aria-hidden="true"></i>'
             . '</button>';
     }
 

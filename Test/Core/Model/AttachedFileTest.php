@@ -21,6 +21,7 @@ namespace FacturaScripts\Test\Core\Model;
 
 use Closure;
 use FacturaScripts\Core\Base\MiniLog;
+use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Model\AttachedFile;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
@@ -149,6 +150,25 @@ final class AttachedFileTest extends TestCase
         $this->assertTrue(file_exists($model->getFullPath()), 'stored-file-not-found');
 
         $this->assertTrue($model->delete(), 'can-not-delete-file');
+    }
+
+    public function testRejectsBlockedExtensionAfterNormalizingName(): void
+    {
+        // el nombre se recorta al guardarlo, así que "shell.php " acabaría siendo un .php real
+        foreach (['shell.php ', 'Shell.PHP ', 'shell.phtml ', 'shell.php'] as $name) {
+            $this->assertNotFalse(file_put_contents(FS_FOLDER . '/MyFiles/' . $name, 'test'), 'File not created');
+
+            $model = new AttachedFile();
+            $model->path = $name;
+            $this->assertFalse($model->save(), 'blocked-extension-saved: ' . json_encode($name));
+            $this->assertFalse($model->exists());
+
+            // el archivo no se queda en MyFiles
+            $this->assertFileDoesNotExist(FS_FOLDER . '/MyFiles/' . $name);
+        }
+
+        // no queda ningún .php en la carpeta de adjuntos
+        $this->assertSame([], glob(FS_FOLDER . '/MyFiles/' . date('Y/m') . '/*_shell.ph*'));
     }
 
     public function testRejectsPathOutsideMyFiles(): void
@@ -297,6 +317,18 @@ final class AttachedFileTest extends TestCase
         // eliminamos
         $this->assertTrue($file->delete(), 'can-not-delete-file');
         $this->assertFalse(file_exists($file->getFullPath()), 'file-not-removed');
+    }
+
+    public function testStorageUsedAcceptsFloat(): void
+    {
+        // en sistemas de 32 bits el tamaño es float a partir de 2 GB: no debe provocar un TypeError
+        Cache::set(AttachedFile::STORAGE_USED_KEY, 5000000000.5);
+        $this->assertSame(5000000000.5, AttachedFile::getStorageUsed());
+
+        // sin caché se calcula de nuevo
+        Cache::delete(AttachedFile::STORAGE_USED_KEY);
+        $this->assertGreaterThanOrEqual(0, AttachedFile::getStorageUsed());
+        Cache::delete(AttachedFile::STORAGE_USED_KEY);
     }
 
     protected function tearDown(): void
