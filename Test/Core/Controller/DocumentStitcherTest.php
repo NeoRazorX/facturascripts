@@ -104,6 +104,10 @@ final class DocumentStitcherTest extends TestCase
             $this->stitch($doc, $line->id(), $statusId, $admin, $canUpdate);
             $this->assertCount(1, $doc->childrenDocuments(), 'document-not-generated');
         } finally {
+            // el controlador desactiva la generación automática para el resto de la petición:
+            // la restauramos para no afectar a los demás tests
+            $doc->setDocumentGeneration(true);
+
             foreach ($doc->childrenDocuments() as $child) {
                 $this->assertTrue($child->delete(), 'can-not-delete-child-document');
             }
