@@ -39,7 +39,11 @@
                 $.ajax({
                     method: "POST",
                     url: '{{ fsc.url() }}',
-                    data: {action: 'autocomplete-product', term: request.term},
+                    data: {
+                        action: 'autocomplete-product',
+                        codcliente: document.forms['salesForm']['codcliente']?.value ?? '',
+                        term: request.term
+                    },
                     dataType: "json",
                     success: function (results) {
                         let values = [];
