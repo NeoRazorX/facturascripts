@@ -30,6 +30,7 @@ use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\BusinessDocumentGenerator;
 use FacturaScripts\Dinamic\Model\CodeModel;
+use FacturaScripts\Dinamic\Model\Page;
 use FacturaScripts\Dinamic\Model\User;
 
 /**
@@ -138,6 +139,12 @@ class DocumentStitcher extends Controller
             return;
         }
 
+        // sin acceso a la página de estos documentos, no se muestran ni se procesan
+        if (false === $this->canUsePage($this->modelName)) {
+            Tools::log()->warning('access-denied');
+            return;
+        }
+
         $this->loadDocuments();
         $this->addFilters();
         if ('search' === $action) {
@@ -148,6 +155,12 @@ class DocumentStitcher extends Controller
 
         $statusCode = $this->request->input('status', '');
         if ($statusCode) {
+            // cerrar o generar documentos exige permiso de modificación aquí y en su página
+            if (false === $this->permissions->allowUpdate || false === $this->canUsePage($this->modelName, 'update')) {
+                Tools::log()->warning('not-allowed-modify');
+                return;
+            }
+
             // ¿validar el token del formulario?
             if (false === $this->validateFormToken()) {
                 return;
@@ -163,6 +176,13 @@ class DocumentStitcher extends Controller
                 $status = substr($statusCode, 6);
                 $this->closeDocuments((int)$status);
             } else {
+                // y también en la página del documento que se va a generar
+                $newClass = (string)$this->getGenerateClass((int)$statusCode);
+                if ('' !== $newClass && false === $this->canUsePage($newClass, 'update')) {
+                    Tools::log()->warning('not-allowed-modify');
+                    return;
+                }
+
                 $this->generateNewDocument((int)$statusCode);
             }
         }
@@ -293,6 +313,16 @@ class DocumentStitcher extends Controller
         }
 
         return true;
+    }
+
+    /**
+     * Indica si el usuario tiene el permiso indicado en la página de edición del modelo.
+     * Los modelos sin página de edición propia (por ejemplo, de plugins) no se restringen aquí.
+     */
+    protected function canUsePage(string $modelName, string $permission = 'access'): bool
+    {
+        $pageName = 'Edit' . $modelName;
+        return false === Page::nameExists($pageName) || $this->user->can($pageName, $permission);
     }
 
     protected function closeDocuments(int $idestado): void
