@@ -456,6 +456,16 @@ final class APIModelTest extends TestCase
         $this->assertSame(['apikey'], (new ApiKey())->getApiFieldsToHide());
     }
 
+    public function testModelsWithOwnControllerAreNotExposed(): void
+    {
+        // attachedfiles y productoimagenes solo se atienden desde su controlador
+        $api = new APIModel(new Response(), new Request(), []);
+        $resources = $api->getResources();
+
+        $this->assertArrayNotHasKey('attachedfiles', $resources);
+        $this->assertArrayNotHasKey('productoimagenes', $resources);
+    }
+
     public function testExcludeModel(): void
     {
         $request = new Request();

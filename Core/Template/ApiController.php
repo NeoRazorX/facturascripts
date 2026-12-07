@@ -124,7 +124,9 @@ abstract class ApiController implements ControllerInterface
         if (empty($version)) {
             throw new KernelException('MissingApiVersion', Tools::trans('api-version-not-found'));
         }
-        if ($version != self::API_VERSION) {
+        // comparación estricta: 03, 3.0 o +3 no encajan con las rutas de los controladores
+        // propios de cada recurso y acabarían en el controlador genérico
+        if ($version !== (string)self::API_VERSION) {
             throw new KernelException('InvalidApiVersion', Tools::trans('api-version-invalid'));
         }
 

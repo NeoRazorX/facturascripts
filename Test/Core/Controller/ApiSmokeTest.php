@@ -155,6 +155,20 @@ final class ApiSmokeTest extends TestCase
             $this->assertArrayHasKey('resources', $data);
             $this->assertContains('divisas', $data['resources']);
 
+            // los recursos con controlador propio se siguen anunciando
+            $this->assertContains('attachedfiles', $data['resources']);
+            $this->assertContains('productoimagenes', $data['resources']);
+
+            // la versión debe ser exactamente 3: las variantes numéricas no encajan con las rutas
+            // de los controladores propios y llegarían al controlador genérico
+            foreach (['03', '3.0', '+3', '3e0', '3%20'] as $version) {
+                foreach (['', '/productoimagenes', '/attachedfiles'] as $resource) {
+                    $badUrl = 'http://127.0.0.1:' . $port . '/api/' . $version . $resource;
+                    $badRequest = Http::get($badUrl)->setToken($apiKey->apikey)->setTimeout(2);
+                    $this->assertSame(Response::HTTP_BAD_REQUEST, $badRequest->status(), $badUrl);
+                }
+            }
+
             // las claves con acceso completo también registran la última actividad, la IP y el user agent
             $this->assertTrue($apiKey->load($apiKey->id), 'can-not-reload-api-key');
             $this->assertNotEmpty($apiKey->lastactivity, 'api-key-lastactivity-not-saved');
