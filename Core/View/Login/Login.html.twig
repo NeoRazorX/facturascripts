@@ -5,7 +5,7 @@
     <div class="container">
         <div class="row justify-content-md-center">
             <div class="col-md-6">
-                <form action="{{ asset('login') }}" method="post" class="form">
+                <form action="{{ asset('login') }}" method="post" class="form" data-single-submit>
                     {{ formToken() }}
                     <input type="hidden" name="action" value="login">
                     <div class="card mt-4">
@@ -65,7 +65,7 @@
             </div>
         </div>
     </div>
-    <form action="{{ asset('login') }}" method="post" class="form">
+    <form action="{{ asset('login') }}" method="post" class="form" data-single-submit>
         {{ formToken() }}
         <input type="hidden" name="action" value="change-password">
         <div class="modal fade" id="newPasswordModal" tabindex="-1" role="dialog" aria-hidden="true">
@@ -162,3 +162,25 @@
     {% endif %}
     <img class="card-img-top" src="{{ asset(url) }}" alt="FacturaScripts"/>
 {% endmacro loadLogo %}
+
+{% block javascripts %}
+    {{ parent() }}
+    <script>
+        // evita el doble envío (doble clic o Intro y clic): el segundo envío llevaría el mismo
+        // token y el servidor respondería "Petición duplicada"
+        document.addEventListener('submit', function (event) {
+            const form = event.target;
+            if (!form.matches('form[data-single-submit]')) {
+                return;
+            }
+            if (form.dataset.sent === '1') {
+                event.preventDefault();
+                return;
+            }
+            form.dataset.sent = '1';
+            form.querySelectorAll('button[type="submit"]').forEach(function (button) {
+                button.disabled = true;
+            });
+        });
+    </script>
+{% endblock %}

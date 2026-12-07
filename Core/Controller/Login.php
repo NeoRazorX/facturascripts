@@ -130,6 +130,9 @@ class Login implements ControllerInterface
 
         $request = Request::createFromGlobals();
         $action = $request->inputOrQuery('action', '');
+        if ('' === $action && $request->query('logout', '') === '1') {
+            Tools::log()->notice('logout-ok');
+        }
 
         switch ($action) {
             case 'change-password':
@@ -310,10 +313,37 @@ class Login implements ControllerInterface
 
         // comprobamos que el token no se haya usado antes
         if ($multiRequestProtection->tokenExist($token)) {
+            // doble envío del formulario (doble clic, Intro y clic, reintento del navegador): si el
+            // primer envío ya abrió la sesión, llevamos al usuario a su inicio en lugar de mostrar
+            // "Petición duplicada" en la pantalla de acceso estando ya identificado
+            if ($this->redirectIfLoggedIn($request)) {
+                return false;
+            }
+
             Tools::log()->warning('duplicated-request');
             return false;
         }
 
+        return true;
+    }
+
+    /**
+     * Si las cookies del navegador corresponden a una sesión válida, redirige a la página de inicio del usuario.
+     */
+    private function redirectIfLoggedIn(Request $request): bool
+    {
+        $cookieNick = $request->cookie('fsNick', '');
+        $cookieLogkey = $request->cookie('fsLogkey', '');
+        if (empty($cookieNick) || empty($cookieLogkey)) {
+            return false;
+        }
+
+        $user = new User();
+        if (false === $user->load($cookieNick) || false === $user->enabled || false === $user->verifyLogkey($cookieLogkey)) {
+            return false;
+        }
+
+        header('Location: ' . $user->homepageUrl());
         return true;
     }
 
@@ -514,7 +544,9 @@ class Login implements ControllerInterface
         $multiRequestProtection = new MultiRequestProtection();
         $multiRequestProtection->clearSeed();
 
-        Tools::log()->notice('logout-ok');
+        // redirigimos a la pantalla de acceso sin el token en la URL: así, al recargar la página
+        // o al volver a ella con el navegador, no se reenvía un token ya usado ("Petición duplicada")
+        header('Location: ' . rtrim($path, '/') . '/login?logout=1');
     }
 
     protected function saveCookies(User $user, Request $request): void
