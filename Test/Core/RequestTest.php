@@ -571,9 +571,11 @@ final class RequestTest extends TestCase
 
             $request = $this->createRequest(['headers' => $_SERVER]);
 
-            $this->assertStringContainsString('example.com', $request->fullUrl());
-            $this->assertStringContainsString('/path/to/page', $request->fullUrl());
-            $this->assertStringContainsString('query=1', $request->fullUrl());
+            unset($_SERVER['HTTPS']);
+            $this->assertEquals('http://example.com/path/to/page?query=1', $request->fullUrl());
+
+            $_SERVER['HTTPS'] = 'on';
+            $this->assertEquals('https://example.com/path/to/page?query=1', $request->fullUrl());
         } finally {
             $_SERVER = $originalServer;
         }
@@ -634,13 +636,28 @@ final class RequestTest extends TestCase
         $originalServer = $_SERVER;
 
         try {
-            $_SERVER['SERVER_PROTOCOL'] = 'https';
-            $request = $this->createRequest(['headers' => $_SERVER]);
-            $this->assertTrue($request->isSecure());
+            // sin la variable HTTPS no es una petición segura, sea cual sea el protocolo
+            unset($_SERVER['HTTPS']);
+            $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
+            $this->assertFalse($this->createRequest()->isSecure());
+            $this->assertEquals('http', $this->createRequest()->scheme());
 
-            $_SERVER['SERVER_PROTOCOL'] = 'http';
-            $request = $this->createRequest(['headers' => $_SERVER]);
-            $this->assertFalse($request->isSecure());
+            foreach (['on', 'ON', '1'] as $value) {
+                $_SERVER['HTTPS'] = $value;
+                $this->assertTrue($this->createRequest()->isSecure(), 'HTTPS=' . $value);
+                $this->assertEquals('https', $this->createRequest()->scheme());
+            }
+
+            foreach (['off', 'OFF', ''] as $value) {
+                $_SERVER['HTTPS'] = $value;
+                $this->assertFalse($this->createRequest()->isSecure(), 'HTTPS=' . $value);
+                $this->assertEquals('http', $this->createRequest()->scheme());
+            }
+
+            // las cabeceras de proxy no se tienen en cuenta
+            unset($_SERVER['HTTPS']);
+            $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+            $this->assertFalse($this->createRequest(['headers' => $_SERVER])->isSecure());
         } finally {
             $_SERVER = $originalServer;
         }
