@@ -625,43 +625,14 @@
             $('#btnFindCustomerModal').click();
         }
 
-        $("#findCustomerInput").autocomplete({
-            autoFocus: true,
-            source: function (request, response) {
-                $.ajax({
-                    method: "POST",
-                    url: '{{ fsc.url() }}',
-                    data: {action: 'find-customer', term: request.term},
-                    dataType: "json",
-                    success: function (results) {
-                        // el servidor devuelve textos "código | nombre": los separamos
-                        let values = [];
-                        $.each(results, function (index, text) {
-                            text = String(text);
-                            const pos = text.indexOf(" | ");
-                            values.push(pos === -1 ?
-                                {key: text, value: text} :
-                                {key: text.substring(0, pos), value: text.substring(pos + 3)});
-                        });
-                        response(values);
-                    },
-                    error: function (msg) {
-                        alert(msg.status + " " + msg.responseText);
-                    }
-                });
-            },
-            select: function (event, ui) {
-                document.forms['salesForm']['codcliente'].value = ui.item.key;
-                $("#findCustomerModal").modal("hide");
-                salesFormAction("set-customer", "0");
-            },
-            open: function (event, ui) {
-                $(this).autocomplete('widget').css('z-index', 1500);
-                return false;
-            }
-        }).autocomplete("instance")._renderItem = function (ul, item) {
-            return widgetAutocompleteRenderItem(ul, item, this.term);
-        };
+        // el buscador filtra el listado del modal
+        modalListSearch({
+            input: "#findCustomerInput",
+            list: "#findCustomerList",
+            button: "#findCustomerBtn",
+            action: "find-customer-list",
+            url: '{{ fsc.url() }}'
+        });
     });
 </script>
 

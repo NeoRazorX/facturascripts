@@ -167,6 +167,7 @@ abstract class SalesController extends PanelController
         AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
         AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
         AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetAutocomplete.js');
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/ModalListSearch.js');
 
         // sugerencias del campo ciudad
         AssetManager::addJs($route . '/Dinamic/Assets/JS/DocumentCitySearch.js');
@@ -273,6 +274,9 @@ abstract class SalesController extends PanelController
 
             case 'find-customer':
                 return $this->findCustomerAction();
+
+            case 'find-customer-list':
+                return $this->findCustomerListAction();
 
             case 'find-product':
                 return $this->findProductAction();
@@ -612,6 +616,17 @@ abstract class SalesController extends PanelController
             $list[$item->code] = $item->code . ' | ' . Tools::fixHtml($item->description);
         }
         $this->response->json($list);
+        return false;
+    }
+
+    /**
+     * Devuelve las filas del modal de clientes que coinciden con la búsqueda.
+     */
+    protected function findCustomerListAction(): bool
+    {
+        $this->setTemplate(false);
+        $query = (string)$this->request->queryOrInput('query', '');
+        $this->response->json(['html' => SalesModalHTML::renderCustomerList($query)]);
         return false;
     }
 
