@@ -34,7 +34,8 @@
     }
 
     function findProduct() {
-        $("#findProductInput").autocomplete({
+        // el campo no existe hasta que el documento tiene proveedor
+        const productSearch = $("#findProductInput").autocomplete({
             source: function (request, response) {
                 $.ajax({
                     method: "POST",
@@ -46,28 +47,40 @@
                     },
                     dataType: "json",
                     success: function (results) {
-                        let values = [];
                         results.forEach(function (element) {
-                            if (element.key === null || element.key === element.value) {
-                                values.push(element);
-                            } else {
-                                values.push({key: element.key, value: element.key + " | " + element.value});
+                            // la referencia del proveedor se muestra como etiqueta
+                            if (element.refproveedor) {
+                                element.extra = element.refproveedor;
+                                element.extraIcon = "fa-solid fa-truck";
                             }
                         });
-                        response(values);
+                        response(results);
                     },
                     error: function (msg) {
                         alert(msg.status + " " + msg.responseText);
                     }
                 });
             },
+            focus: function (event, ui) {
+                // al recorrer la lista, en el campo se muestra la referencia
+                if (ui.item.key !== null) {
+                    $(this).val(ui.item.key);
+                }
+                return false;
+            },
             select: function (event, ui) {
                 if (ui.item.key !== null) {
-                    const value = ui.item.value.split(" | ");
-                    purchasesFormAction("fast-product", value[0]);
+                    $(this).val(ui.item.key);
+                    purchasesFormAction("fast-product", ui.item.key);
                 }
+                return false;
             }
-        });
+        }).autocomplete("instance");
+        if (productSearch) {
+            productSearch._renderItem = function (ul, item) {
+                return widgetAutocompleteRenderItem(ul, item, this.term, true);
+            };
+        }
     }
 
     function purchasesFastLine(e) {
@@ -631,7 +644,16 @@
                     data: {action: 'find-supplier', term: request.term},
                     dataType: "json",
                     success: function (results) {
-                        response(results);
+                        // el servidor devuelve textos "código | nombre": los separamos
+                        let values = [];
+                        $.each(results, function (index, text) {
+                            text = String(text);
+                            const pos = text.indexOf(" | ");
+                            values.push(pos === -1 ?
+                                {key: text, value: text} :
+                                {key: text.substring(0, pos), value: text.substring(pos + 3)});
+                        });
+                        response(values);
                     },
                     error: function (msg) {
                         alert(msg.status + " " + msg.responseText);
@@ -639,21 +661,17 @@
                 });
             },
             select: function (event, ui) {
-                if (ui.item.key !== null) {
-                    const value = ui.item.value.split(" | ");
-                    if (value.length > 1) {
-                        document.forms['purchasesForm']['codproveedor'].value = value[0];
-                        ui.item.value = value[1];
-                    }
-                    $("#findSupplierModal").modal("hide");
-                    purchasesFormAction("set-supplier", "0");
-                }
+                document.forms['purchasesForm']['codproveedor'].value = ui.item.key;
+                $("#findSupplierModal").modal("hide");
+                purchasesFormAction("set-supplier", "0");
             },
             open: function (event, ui) {
                 $(this).autocomplete('widget').css('z-index', 1500);
                 return false;
             }
-        });
+        }).autocomplete("instance")._renderItem = function (ul, item) {
+            return widgetAutocompleteRenderItem(ul, item, this.term);
+        };
     });
 </script>
 

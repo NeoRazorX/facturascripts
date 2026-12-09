@@ -87,10 +87,12 @@ final class PurchasesProductSearchTest extends TestCase
 
         $list = $this->autocomplete(strtolower($supplierRef), $this->supplier->codproveedor);
         $this->assertSame([$this->variant->referencia], array_keys($list));
+        // la referencia del proveedor va en su propio campo, no mezclada con la descripción
         $this->assertSame(
-            $supplierRef . ' | ' . Tools::fixHtml($this->variant->description()),
+            Tools::fixHtml($this->variant->description()),
             $list[$this->variant->referencia]['value']
         );
+        $this->assertSame($supplierRef, $list[$this->variant->referencia]['refproveedor']);
         $this->assertStringContainsString('rojo', $list[$this->variant->referencia]['value']);
 
         // las referencias de otro proveedor no se muestran

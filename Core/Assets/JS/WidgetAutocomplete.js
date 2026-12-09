@@ -60,11 +60,35 @@ function widgetAutocompleteHighlight(container, text, term) {
     return container;
 }
 
-function widgetAutocompleteRenderItem(ul, item, term) {
+function widgetAutocompleteRenderItem(ul, item, term, codeFirst) {
     // la descripción a la izquierda y el código, más discreto, a la derecha
     var wrapper = $("<div>").addClass("d-flex justify-content-between align-items-center gap-3");
     if (item.key === null) {
         wrapper.append($("<span>").addClass("opacity-75").text(item.value));
+        return $("<li>").append(wrapper).appendTo(ul);
+    }
+
+    if (codeFirst) {
+        // para descripciones largas: primero el código y después la descripción recortada,
+        // con un ancho máximo para que no ocupe toda la pantalla
+        ul.css("max-width", "min(40rem, 95vw)");
+        wrapper.removeClass("justify-content-between");
+        wrapper.append(widgetAutocompleteHighlight($("<span>").addClass("text-nowrap"), item.key, term));
+        if (item.extra) {
+            // dato adicional, como la referencia del proveedor
+            var extra = $("<span>").addClass("badge text-bg-light border fw-normal text-nowrap");
+            if (item.extraIcon) {
+                extra.append($("<i>").addClass(item.extraIcon + " me-1").attr("aria-hidden", "true"));
+            }
+            wrapper.append(widgetAutocompleteHighlight(extra, item.extra, term));
+        }
+        if (String(item.key) !== String(item.value)) {
+            wrapper.append(widgetAutocompleteHighlight(
+                $("<span>").addClass("small opacity-75 text-truncate").css("min-width", 0).attr("title", item.value),
+                item.value,
+                term
+            ));
+        }
         return $("<li>").append(wrapper).appendTo(ul);
     }
 

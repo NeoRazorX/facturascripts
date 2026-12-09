@@ -194,12 +194,12 @@ abstract class PurchasesController extends PanelController
             $variante = new Variante($row);
             $attributes = $variante->description(true);
             $description = Tools::fixHtml(empty($attributes) ? $row['descripcion'] : $row['descripcion'] . "\n" . $attributes);
-            $list[$key] = [
-                'key' => $key,
-                'value' => $row['refproveedor'] === $row['referencia'] ?
-                    $description :
-                    Tools::fixHtml($row['refproveedor']) . ' | ' . $description
-            ];
+            $list[$key] = ['key' => $key, 'value' => $description];
+
+            // la referencia del proveedor va aparte, para mostrarla junto a la del producto
+            if ($row['refproveedor'] !== $row['referencia']) {
+                $list[$key]['refproveedor'] = Tools::fixHtml($row['refproveedor']);
+            }
         }
 
         return $list;
@@ -221,6 +221,7 @@ abstract class PurchasesController extends PanelController
         $route = Tools::config('route');
         AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
         AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetAutocomplete.js');
 
         // avisa si el numproveedor ya lo usa otro documento del mismo proveedor
         AssetManager::addCss($route . '/Dinamic/Assets/CSS/TooltipWarning.css');

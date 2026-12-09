@@ -166,6 +166,7 @@ abstract class SalesController extends PanelController
         $route = Tools::config('route');
         AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
         AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetAutocomplete.js');
 
         // sugerencias del campo ciudad
         AssetManager::addJs($route . '/Dinamic/Assets/JS/DocumentCitySearch.js');
