@@ -194,7 +194,7 @@ class Login implements ControllerInterface
         }
 
         // reservamos el intento antes de comprobar la contraseña de la base de datos
-        $username = $request->input('fsNewUserPasswd');
+        $username = (string)$request->input('fsNewUserPasswd');
         $attempt = $this->reserveAttempt(Session::getClientIp(), $username);
         if (null === $attempt) {
             Tools::log()->warning('ip-banned');
@@ -421,7 +421,7 @@ class Login implements ControllerInterface
             return;
         }
 
-        $userName = $request->input('fsNick');
+        $userName = (string)$request->input('fsNick');
         $ip = Session::getClientIp();
 
         // rate-limit antes de hacer cualquier trabajo: reservamos el intento

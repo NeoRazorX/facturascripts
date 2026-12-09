@@ -364,6 +364,35 @@ final class LoginTest extends TestCase
         $this->assertFalse($this->invoke('checkFormToken', [$request, 'admin']));
     }
 
+    public function testMissingUserNameDoesNotFail(): void
+    {
+        $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
+        $ip = $this->getRandomIp();
+        $_SERVER['REMOTE_ADDR'] = $ip;
+
+        try {
+            // un formulario sin el nombre de usuario no debe provocar un TypeError
+            foreach (['changePasswordAction', 'twoFactorValidationAction'] as $action) {
+                $request = new Request([
+                    'request' => ['multireqtoken' => $this->newToken('')],
+                ]);
+                $this->invoke($action, [$request]);
+            }
+
+            // la verificación en dos pasos sin usuario cuenta como incidente de la IP
+            $incidents = array_filter($this->invoke('getIpList', []), function ($item) use ($ip) {
+                return $item['ip'] === $ip;
+            });
+            $this->assertNotEmpty($incidents);
+        } finally {
+            if (null === $previousIp) {
+                unset($_SERVER['REMOTE_ADDR']);
+            } else {
+                $_SERVER['REMOTE_ADDR'] = $previousIp;
+            }
+        }
+    }
+
     private function changePassword(Login $controller, string $nick, string $password, string $secret): void
     {
         $request = new Request([
