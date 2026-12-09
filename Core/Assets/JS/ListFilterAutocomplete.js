@@ -86,7 +86,8 @@ $(document).ready(function () {
             },
             select: function (event, ui) {
                 $("form[id=" + formId + "] input[name=" + data.name + "]").val(ui.item.key);
-                $(this).form().submit();
+                // .form() era un método de jQuery UI que ya no existe
+                $(this.form).trigger("submit");
             }
         }).autocomplete("instance")._renderItem = function (ul, item) {
             return listFilterAutocompleteRenderItem(ul, item, this.term);
