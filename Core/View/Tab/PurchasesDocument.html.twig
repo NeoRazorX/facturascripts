@@ -19,6 +19,7 @@
     let keyupInputName = null;
     let findProductController = null;
     let findProductQuery = '';
+    let findProductPicked = false;
 
     function changeColumn(btn) {
         $(btn).addClass('active').siblings().removeClass('active');
@@ -415,6 +416,12 @@
             return false;
         }
 
+        // el intro ya ha añadido el producto marcado en el listado: no buscamos
+        if (findProductPicked && event.key === 'Enter' && event.target && event.target.name === 'fp_query') {
+            findProductPicked = false;
+            return false;
+        }
+
         // usamos un contador y un temporizador para solamente procesar la última llamada
         waitCounter++;
         let waitNum = waitCounter;
@@ -627,6 +634,35 @@
         }
     });
     {% endif %}
+
+    // en el buscador de productos: las flechas cambian de fila e intro añade el producto marcado
+    $(document).on('keydown', '#productModalInput', function (event) {
+        findProductPicked = false;
+        const rows = $('#findProductList tr.clickableRow');
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            let index = rows.index(rows.filter('.table-active'));
+            index += event.key === 'ArrowDown' ? 1 : -1;
+            const row = rows.eq(Math.max(0, Math.min(index, rows.length - 1)));
+            rows.removeClass('table-active');
+            if (row.length) {
+                row.addClass('table-active');
+                row[0].scrollIntoView({block: 'nearest'});
+            }
+        } else if (event.key === 'Enter' && !event.isComposing) {
+            const row = rows.filter('.table-active').first();
+            if (row.length) {
+                event.preventDefault();
+                findProductPicked = true;
+                row[0].click();
+            }
+        }
+    });
+
+    // al cambiar el texto, la fila marcada ya no corresponde a la búsqueda
+    $(document).on('input', '#productModalInput', function () {
+        $('#findProductList tr.clickableRow').removeClass('table-active');
+    });
 
     $(document).ready(function () {
         findProduct();
