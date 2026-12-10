@@ -32,7 +32,7 @@ use ReflectionClass;
 use ReflectionProperty;
 
 /**
- * @covers AccountingLineHTML
+ * @covers \FacturaScripts\Core\Lib\AjaxForms\AccountingLineHTML
  */
 final class AccountingLineHTMLTest extends TestCase
 {

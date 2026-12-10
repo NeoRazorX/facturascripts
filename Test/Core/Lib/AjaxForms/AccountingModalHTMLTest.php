@@ -32,7 +32,7 @@ use FacturaScripts\Test\Traits\LogErrorsTrait;
 use PHPUnit\Framework\TestCase;
 
 /**
- * @covers AccountingModalHTML
+ * @covers \FacturaScripts\Core\Lib\AjaxForms\AccountingModalHTML
  */
 final class AccountingModalHTMLTest extends TestCase
 {
@@ -53,13 +53,31 @@ final class AccountingModalHTMLTest extends TestCase
     public function testSubaccountListIsLimited(): void
     {
         $asiento = $this->getAsiento();
-        $total = Subcuenta::count([Where::eq('codejercicio', $asiento->codejercicio)]);
-        $this->assertGreaterThan(50, $total, 'not-enough-subaccounts');
+        $where = [Where::eq('codejercicio', $asiento->codejercicio)];
+
+        // hay planes contables con menos de 50 subcuentas: creamos las que falten para superar el límite
+        $created = [];
+        $missing = 51 - Subcuenta::count($where);
+        foreach ($missing > 0 ? $this->getNewSubaccountCodes($asiento, $missing) : [] as $item) {
+            $subaccount = new Subcuenta();
+            $subaccount->codcuenta = $item['account']->codcuenta;
+            $subaccount->codejercicio = $asiento->codejercicio;
+            $subaccount->codsubcuenta = $subaccount->transformCodsubcuenta($item['code'], $asiento->codejercicio);
+            $subaccount->descripcion = 'Test subaccount';
+            $subaccount->idcuenta = $item['account']->idcuenta;
+            $this->assertTrue($subaccount->save(), 'can-not-save-subaccount-' . $subaccount->codsubcuenta);
+            $created[] = $subaccount;
+        }
+        $this->assertGreaterThan(50, Subcuenta::count($where), 'not-enough-subaccounts');
 
         AccountingModalHTML::apply($asiento, []);
         $html = AccountingModalHTML::renderSubaccountList($asiento);
 
         $this->assertSame(50, substr_count($html, 'data-subaccount="'));
+
+        foreach ($created as $subaccount) {
+            $this->assertTrue($subaccount->delete());
+        }
     }
 
     public function testCanCreateSubaccountNeedsPermission(): void
@@ -83,8 +101,9 @@ final class AccountingModalHTMLTest extends TestCase
     public function testCreateSubaccount(): void
     {
         $asiento = $this->getAsiento();
-        $account = $this->getAccountWithoutChildren($asiento);
-        $code = $account->codcuenta . '.' . mt_rand(1000, 9999);
+        $item = $this->getNewSubaccountCodes($asiento, 1)[0];
+        $account = $item['account'];
+        $code = $item['code'];
         $subaccount = AccountingModalHTML::createSubaccount($asiento, [
             'newsubaccount_codsubcuenta' => $code,
             'newsubaccount_descripcion' => ' Test subaccount ',
@@ -125,7 +144,7 @@ final class AccountingModalHTMLTest extends TestCase
             'newsubaccount_descripcion' => 'Test subaccount',
         ]));
         $this->assertNull(AccountingModalHTML::createSubaccount($asiento, [
-            'newsubaccount_codsubcuenta' => '572.' . mt_rand(1000, 9999),
+            'newsubaccount_codsubcuenta' => $this->getNewSubaccountCodes($asiento, 1)[0]['code'],
             'newsubaccount_descripcion' => '',
         ]));
         $this->assertNull(AccountingModalHTML::createSubaccount($asiento, [
@@ -172,37 +191,55 @@ final class AccountingModalHTMLTest extends TestCase
         $this->logErrors();
     }
 
-    /**
-     * Devuelve una cuenta del plan contable del ejercicio sin cuentas hijas, para que sea la cuenta padre
-     * de cualquier subcuenta que empiece por su código, sea cual sea el plan contable del país.
-     */
-    private function getAccountWithoutChildren(Asiento $asiento): Cuenta
-    {
-        // dejamos sitio para los 4 dígitos de la subcuenta
-        $maxLength = $asiento->getExercise()->longsubcuenta - 4;
-
-        // al ordenar por código, las cuentas hijas van justo después de su cuenta padre
-        $where = [Where::eq('codejercicio', $asiento->codejercicio)];
-        $accounts = Cuenta::all($where, ['codcuenta' => 'ASC'], 0, 0);
-        foreach ($accounts as $key => $account) {
-            if (strlen($account->codcuenta) > $maxLength) {
-                continue;
-            }
-
-            $next = $accounts[$key + 1] ?? null;
-            if (null === $next || false === str_starts_with($next->codcuenta, $account->codcuenta)) {
-                return $account;
-            }
-        }
-
-        $this->fail('account-without-children-not-found');
-    }
-
     private function getAsiento(): Asiento
     {
         $asiento = new Asiento();
         $this->assertTrue($asiento->setDate(Tools::date()), 'can-not-set-date');
 
         return $asiento;
+    }
+
+    /**
+     * Devuelve códigos de subcuenta que todavía no existen en el ejercicio, junto con su cuenta padre.
+     * Los códigos usan el punto (cuenta.número) y cuelgan de cuentas sin cuentas hijas, para que sirvan
+     * sea cual sea el plan contable del país y la longitud de subcuenta del ejercicio.
+     *
+     * @return array<int, array{account: Cuenta, code: string}>
+     */
+    private function getNewSubaccountCodes(Asiento $asiento, int $num): array
+    {
+        $codes = [];
+        $length = (int)$asiento->getExercise()->longsubcuenta;
+        $subaccount = new Subcuenta();
+
+        // al ordenar por código, las cuentas hijas van justo después de su cuenta padre
+        $where = [Where::eq('codejercicio', $asiento->codejercicio)];
+        $accounts = Cuenta::all($where, ['codcuenta' => 'ASC'], 0, 0);
+        foreach ($accounts as $key => $account) {
+            $next = $accounts[$key + 1] ?? null;
+            if ($next && str_starts_with($next->codcuenta, $account->codcuenta)) {
+                continue;
+            }
+
+            // dígitos libres para el número de la subcuenta
+            $digits = min(4, $length - strlen($account->codcuenta));
+            for ($number = 1; $number < 10 ** $digits; $number++) {
+                $code = $account->codcuenta . '.' . $number;
+                $whereCode = [
+                    Where::eq('codejercicio', $asiento->codejercicio),
+                    Where::eq('codsubcuenta', $subaccount->transformCodsubcuenta($code, $asiento->codejercicio)),
+                ];
+                if (Subcuenta::count($whereCode) > 0) {
+                    continue;
+                }
+
+                $codes[] = ['account' => $account, 'code' => $code];
+                if (count($codes) >= $num) {
+                    return $codes;
+                }
+            }
+        }
+
+        $this->fail('new-subaccount-codes-not-found');
     }
 }
