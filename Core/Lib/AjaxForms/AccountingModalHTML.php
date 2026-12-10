@@ -61,7 +61,7 @@ class AccountingModalHTML
 
             $tbody .= '<tr class="' . $cssClass . '" data-subaccount="' . $code . '" onclick="' . $onclick . '">'
                 . '<td><b>' . $code . '</b> ' . $description . '</td>'
-                . '<td class="text-end">' . Tools::money($subaccount->saldo) . '</td>'
+                . '<td class="text-end text-nowrap">' . Tools::money($subaccount->saldo) . '</td>'
                 . '</tr>';
         }
 
@@ -104,7 +104,7 @@ class AccountingModalHTML
                 break;
         }
 
-        return Subcuenta::all($where, $order);
+        return Subcuenta::all($where, $order, 0, 50);
     }
 
     protected static function html(?string $text): string
@@ -129,7 +129,7 @@ class AccountingModalHTML
             . '<div class="col-sm">'
             . '<div class="input-group">'
             . '<input type="text" name="fp_query" class="form-control" id="findSubaccountInput" placeholder="' . Tools::trans('search')
-            . '" onkeyup="return findSubaccountSearch(\'find-subaccount\', \'0\', this);"/>'
+            . '" oninput="return findSubaccountSearch(\'find-subaccount\', \'0\', this);"/>'
             . '<button class="btn btn-secondary" type="button" onclick="return accEntryFormAction(\'find-subaccount\', \'0\');"'
             . ' data-loading-text="<span class=\'spinner-border spinner-border-sm\' role=\'status\' aria-hidden=\'true\'></span>"><i class="fa-solid fa-search"></i></button>'
             . '</div>'

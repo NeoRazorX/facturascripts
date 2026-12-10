@@ -3,12 +3,45 @@
 <script>
     let editLine = 0;
     findSubaccount = 0;
+    let findSubaccountPending = false;
+    let findSubaccountSelectOnLoad = false;
 
     function findSubaccountSearch(action, id, input) {
         findSubaccount++;
+        findSubaccountPending = true;
         return setTimeout(function () {
             accEntryFormAction(action, id, $(input).parent().find('button'));
         }, 500);
+    }
+
+    function findSubaccountRows() {
+        return $('#findSubaccountList tr.clickableRow');
+    }
+
+    function findSubaccountSetActive(row) {
+        findSubaccountRows().removeClass('table-active');
+        if (row.length) {
+            row.addClass('table-active');
+            row[0].scrollIntoView({block: 'nearest'});
+        }
+    }
+
+    function findSubaccountPick() {
+        const row = findSubaccountRows().filter('.table-active').first();
+        if (row.length) {
+            row[0].click();
+        }
+    }
+
+    function findSubaccountLoaded() {
+        findSubaccountPending = false;
+        if ($('#findSubaccountInput').val().trim() !== '') {
+            findSubaccountSetActive(findSubaccountRows().first());
+        }
+        if (findSubaccountSelectOnLoad) {
+            findSubaccountSelectOnLoad = false;
+            findSubaccountPick();
+        }
     }
 
     function newLineAction(code) {
@@ -63,7 +96,8 @@
             body: data
         }).then(function (response) {
             if (response.ok) {
-                animateSpinner('remove', true);
+                // en la búsqueda de subcuentas no mostramos el aviso de completado
+                animateSpinner('remove', action === 'find-subaccount' ? null : true);
                 return response.json();
             }
             animateSpinner('remove', false);
@@ -80,6 +114,7 @@
             }
             if (data.list !== '') {
                 document.getElementById("findSubaccountList").innerHTML = data.list;
+                findSubaccountLoaded();
             }
             if (Array.isArray(data.messages) && data.messages.length > 0) {
                 data.messages.forEach(item => alert(item.message));
@@ -88,6 +123,8 @@
                 $(".line-debit:last").focus().select();
             }
         }).catch(function (error) {
+            findSubaccountPending = false;
+            findSubaccountSelectOnLoad = false;
             alert('error');
             console.warn(error);
         });
@@ -170,6 +207,26 @@
     }
 
     $(document).ready(function () {
+        // en el buscador de subcuentas: las flechas cambian de fila e intro elige la marcada
+        $(document).on('keydown', '#findSubaccountInput', function (event) {
+            if (event.key === 'Enter') {
+                // el campo está dentro del formulario del asiento: no debe enviarlo
+                event.preventDefault();
+                if (findSubaccountPending) {
+                    // se ha pulsado intro antes de recibir los resultados: elegimos al llegar
+                    findSubaccountSelectOnLoad = true;
+                } else {
+                    findSubaccountPick();
+                }
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const rows = findSubaccountRows();
+                let index = rows.index(rows.filter('.table-active'));
+                index += event.key === 'ArrowDown' ? 1 : -1;
+                findSubaccountSetActive(rows.eq(Math.max(0, Math.min(index, rows.length - 1))));
+            }
+        });
+
         {% if model.editable %}
         let sortable = false;
 
