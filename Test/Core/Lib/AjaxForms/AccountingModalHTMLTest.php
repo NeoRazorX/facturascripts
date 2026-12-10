@@ -20,11 +20,14 @@
 namespace FacturaScripts\Test\Core\Lib\AjaxForms;
 
 use FacturaScripts\Core\Lib\AjaxForms\AccountingModalHTML;
+use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Model\Asiento;
 use FacturaScripts\Dinamic\Model\Subcuenta;
+use FacturaScripts\Dinamic\Model\User;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
+use FacturaScripts\Test\Traits\LogErrorsTrait;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -33,6 +36,7 @@ use PHPUnit\Framework\TestCase;
 final class AccountingModalHTMLTest extends TestCase
 {
     use DefaultSettingsTrait;
+    use LogErrorsTrait;
 
     public static function setUpBeforeClass(): void
     {
@@ -57,6 +61,96 @@ final class AccountingModalHTMLTest extends TestCase
         $this->assertSame(50, substr_count($html, 'data-subaccount="'));
     }
 
+    public function testCanCreateSubaccountNeedsPermission(): void
+    {
+        $asiento = $this->getAsiento();
+
+        $user = new User();
+        $user->nick = 'test_' . mt_rand(1000, 9999);
+        $user->enabled = true;
+        $user->admin = false;
+        $this->assertFalse(AccountingModalHTML::canCreateSubaccount($asiento, $user));
+
+        $user->admin = true;
+        $this->assertTrue(AccountingModalHTML::canCreateSubaccount($asiento, $user));
+
+        // si el asiento no se puede editar, no se crean subcuentas
+        $asiento->editable = false;
+        $this->assertFalse(AccountingModalHTML::canCreateSubaccount($asiento, $user));
+    }
+
+    public function testCreateSubaccount(): void
+    {
+        $asiento = $this->getAsiento();
+        $code = '572.' . mt_rand(1000, 9999);
+        $subaccount = AccountingModalHTML::createSubaccount($asiento, [
+            'newsubaccount_codsubcuenta' => $code,
+            'newsubaccount_descripcion' => ' Test subaccount ',
+        ]);
+        $this->assertNotNull($subaccount, 'subaccount-not-created');
+
+        // el código se completa con ceros y la cuenta padre se busca por el código
+        $expected = (new Subcuenta())->transformCodsubcuenta($code, $asiento->codejercicio);
+        $this->assertSame($expected, $subaccount->codsubcuenta);
+        $this->assertSame($asiento->codejercicio, $subaccount->codejercicio);
+        $this->assertSame('572', $subaccount->codcuenta);
+        $this->assertSame('Test subaccount', $subaccount->descripcion);
+        $this->assertTrue($subaccount->exists());
+
+        // no se puede crear dos veces
+        $this->assertNull(AccountingModalHTML::createSubaccount($asiento, [
+            'newsubaccount_codsubcuenta' => $code,
+            'newsubaccount_descripcion' => 'Test subaccount',
+        ]));
+
+        $this->assertTrue($subaccount->delete());
+    }
+
+    public function testCreateSubaccountWithoutParent(): void
+    {
+        $this->assertNull(AccountingModalHTML::createSubaccount($this->getAsiento(), [
+            'newsubaccount_codsubcuenta' => '0.1',
+            'newsubaccount_descripcion' => 'Test subaccount',
+        ]));
+    }
+
+    public function testCreateSubaccountWithInvalidData(): void
+    {
+        $asiento = $this->getAsiento();
+
+        $this->assertNull(AccountingModalHTML::createSubaccount($asiento, [
+            'newsubaccount_codsubcuenta' => '',
+            'newsubaccount_descripcion' => 'Test subaccount',
+        ]));
+        $this->assertNull(AccountingModalHTML::createSubaccount($asiento, [
+            'newsubaccount_codsubcuenta' => '572.' . mt_rand(1000, 9999),
+            'newsubaccount_descripcion' => '',
+        ]));
+        $this->assertNull(AccountingModalHTML::createSubaccount($asiento, [
+            'newsubaccount_codsubcuenta' => ['572.1'],
+            'newsubaccount_descripcion' => 'Test subaccount',
+        ]));
+    }
+
+    public function testRenderShowsNewButtonOnlyWithPermission(): void
+    {
+        $asiento = $this->getAsiento();
+
+        $user = new User();
+        $user->nick = 'test_' . mt_rand(1000, 9999);
+        $user->enabled = true;
+        $user->admin = false;
+        Session::set('user', $user);
+        $html = AccountingModalHTML::render($asiento);
+        $this->assertStringNotContainsString('id="newSubaccountModal"', $html);
+        $this->assertStringNotContainsString('showNewSubaccountModal()', $html);
+
+        $user->admin = true;
+        $html = AccountingModalHTML::render($asiento);
+        $this->assertStringContainsString('id="newSubaccountModal"', $html);
+        $this->assertStringContainsString('showNewSubaccountModal()', $html);
+    }
+
     public function testSearchFindsSubaccountsBeyondLimit(): void
     {
         $asiento = $this->getAsiento();
@@ -68,6 +162,12 @@ final class AccountingModalHTMLTest extends TestCase
         $html = AccountingModalHTML::renderSubaccountList($asiento);
 
         $this->assertStringContainsString('data-subaccount="' . $last->codsubcuenta . '"', $html);
+    }
+
+    protected function tearDown(): void
+    {
+        Session::set('user', null);
+        $this->logErrors();
     }
 
     private function getAsiento(): Asiento

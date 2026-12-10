@@ -44,6 +44,68 @@
         }
     }
 
+    function createSubaccountFromModal() {
+        const modal = document.getElementById('newSubaccountModal');
+        if (modal === null) {
+            return false;
+        }
+
+        for (const input of modal.querySelectorAll('input')) {
+            if (false === input.reportValidity()) {
+                return false;
+            }
+        }
+
+        // la subcuenta se añade como una línea, que necesita el concepto del asiento
+        if (!document.forms['accEntryForm']['concepto'].value.trim()) {
+            alert('{{ trans("acc-concept-required") }}');
+            $('#newSubaccountModal').modal('hide');
+            document.forms['accEntryForm']['concepto'].focus();
+            return false;
+        }
+
+        return accEntryFormAction('create-subaccount', '0');
+    }
+
+    function newSubaccountKeyDown(event) {
+        // al pulsar intro en un campo del modal, guardamos la subcuenta como con el botón guardar
+        if (event.key !== 'Enter' || event.repeat || event.isComposing || event.target.tagName !== 'INPUT') {
+            return true;
+        }
+
+        event.preventDefault();
+        createSubaccountFromModal();
+        return false;
+    }
+
+    function showNewSubaccountModal() {
+        const query = document.getElementById('findSubaccountInput').value.trim();
+        $('#findSubaccountModal').one('hidden.bs.modal', function () {
+            // proponemos lo buscado como código (si son números) o como descripción
+            const code = document.getElementById('newSubaccountCode');
+            const description = document.getElementById('newSubaccountDescription');
+            if (query !== '' && code.value.trim() === '' && description.value.trim() === '') {
+                if (/^[0-9.]+$/.test(query)) {
+                    code.value = query;
+                } else {
+                    description.value = query;
+                }
+            }
+
+            $('#newSubaccountModal').modal('show');
+            (code.value.trim() === '' ? code : description).focus();
+        }).modal('hide');
+        return false;
+    }
+
+    function showSubaccountModal() {
+        $('#newSubaccountModal').one('hidden.bs.modal', function () {
+            $('#findSubaccountModal').modal('show');
+            $('#findSubaccountInput').focus();
+        }).modal('hide');
+        return false;
+    }
+
     function newLineAction(code) {
         if (!document.forms['accEntryForm']['concepto'].value.trim()) {
             alert('{{ trans("acc-concept-required") }}');
@@ -116,10 +178,21 @@
                 document.getElementById("findSubaccountList").innerHTML = data.list;
                 findSubaccountLoaded();
             }
+            if (typeof data.multireqtoken === 'string' && data.multireqtoken !== '') {
+                document.forms['accEntryForm']['multireqtoken'].value = data.multireqtoken;
+            }
+            if (data.subaccountCreated === true) {
+                $('#newSubaccountModal').modal('hide');
+                document.getElementById('newSubaccountModal').querySelectorAll('input').forEach(function (input) {
+                    input.value = '';
+                });
+            }
             if (Array.isArray(data.messages) && data.messages.length > 0) {
                 data.messages.forEach(item => alert(item.message));
-                $("#new_subaccount").focus();
-            } else if (document.forms['accEntryForm']['action'].value === 'new-line') {
+                if (action !== 'create-subaccount') {
+                    $("#new_subaccount").focus();
+                }
+            } else if (action === 'new-line' || action === 'create-subaccount') {
                 $(".line-debit:last").focus().select();
             }
         }).catch(function (error) {
