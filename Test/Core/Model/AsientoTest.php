@@ -398,15 +398,18 @@ final class AsientoTest extends TestCase
         // obtenemos una fecha posterior a la de cierre del ejercicio
         $nextDate = date(Tools::DATE_STYLE, strtotime($exercise->fechafin . ' +1 day'));
 
+        // comprobamos si ya existe el ejercicio siguiente antes de guardar el asiento con esa fecha,
+        // porque al guardarlo se crea el ejercicio aunque el asiento no se guarde
+        $nextExercise = new Ejercicio();
+        $nextExercise->idempresa = $exercise->idempresa;
+        $nextExists = $nextExercise->loadFromDate($nextDate, true, false);
+
         // asignamos esa fecha al asiento
         $asiento->fecha = $nextDate;
         $this->assertFalse($asiento->save(), 'asiento-can-set-date-after-exercise-end');
 
-        // obtenemos el ejercicio siguiente, creándolo si no existe
-        $nextExercise = new Ejercicio();
-        $nextExercise->idempresa = $exercise->idempresa;
-        $nextExists = $nextExercise->loadFromDate($nextDate, true, false);
-        $this->assertTrue($nextExists || $nextExercise->loadFromDate($nextDate), 'can-not-load-next-exercise');
+        // obtenemos el ejercicio siguiente
+        $this->assertTrue($nextExercise->loadFromDate($nextDate), 'can-not-load-next-exercise');
 
         // cambiamos el ejercicio del asiento
         $asiento->codejercicio = $nextExercise->codejercicio;
