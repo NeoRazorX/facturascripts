@@ -24,6 +24,7 @@ use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Model\Asiento;
+use FacturaScripts\Dinamic\Model\Cuenta;
 use FacturaScripts\Dinamic\Model\Subcuenta;
 use FacturaScripts\Dinamic\Model\User;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
@@ -82,7 +83,8 @@ final class AccountingModalHTMLTest extends TestCase
     public function testCreateSubaccount(): void
     {
         $asiento = $this->getAsiento();
-        $code = '572.' . mt_rand(1000, 9999);
+        $account = $this->getAccountWithoutChildren($asiento);
+        $code = $account->codcuenta . '.' . mt_rand(1000, 9999);
         $subaccount = AccountingModalHTML::createSubaccount($asiento, [
             'newsubaccount_codsubcuenta' => $code,
             'newsubaccount_descripcion' => ' Test subaccount ',
@@ -93,7 +95,7 @@ final class AccountingModalHTMLTest extends TestCase
         $expected = (new Subcuenta())->transformCodsubcuenta($code, $asiento->codejercicio);
         $this->assertSame($expected, $subaccount->codsubcuenta);
         $this->assertSame($asiento->codejercicio, $subaccount->codejercicio);
-        $this->assertSame('572', $subaccount->codcuenta);
+        $this->assertSame($account->codcuenta, $subaccount->codcuenta);
         $this->assertSame('Test subaccount', $subaccount->descripcion);
         $this->assertTrue($subaccount->exists());
 
@@ -168,6 +170,32 @@ final class AccountingModalHTMLTest extends TestCase
     {
         Session::set('user', null);
         $this->logErrors();
+    }
+
+    /**
+     * Devuelve una cuenta del plan contable del ejercicio sin cuentas hijas, para que sea la cuenta padre
+     * de cualquier subcuenta que empiece por su código, sea cual sea el plan contable del país.
+     */
+    private function getAccountWithoutChildren(Asiento $asiento): Cuenta
+    {
+        // dejamos sitio para los 4 dígitos de la subcuenta
+        $maxLength = $asiento->getExercise()->longsubcuenta - 4;
+
+        // al ordenar por código, las cuentas hijas van justo después de su cuenta padre
+        $where = [Where::eq('codejercicio', $asiento->codejercicio)];
+        $accounts = Cuenta::all($where, ['codcuenta' => 'ASC'], 0, 0);
+        foreach ($accounts as $key => $account) {
+            if (strlen($account->codcuenta) > $maxLength) {
+                continue;
+            }
+
+            $next = $accounts[$key + 1] ?? null;
+            if (null === $next || false === str_starts_with($next->codcuenta, $account->codcuenta)) {
+                return $account;
+            }
+        }
+
+        $this->fail('account-without-children-not-found');
     }
 
     private function getAsiento(): Asiento
