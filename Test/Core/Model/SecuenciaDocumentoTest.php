@@ -138,8 +138,50 @@ final class SecuenciaDocumentoTest extends TestCase
         // comprobamos que el siguiente número para la secuencia es 2
         $this->assertEquals(2, $sequence->numero, 'document-sequence-next-not-two');
 
+        // la secuencia creada usa {0NUM} con longitud 1, así que el número no se rellena con ceros
+        $this->assertEquals('PRE{EJE}{SERIE}{0NUM}', $sequence->patron, 'document-sequence-bad-default-pattern');
+        $this->assertEquals(1, $sequence->longnumero, 'document-sequence-bad-default-longnumero');
+        $this->assertEquals('PRE' . $doc->codejercicio . $doc->codserie . '1', $doc->codigo, 'document-bad-codigo');
+
         // eliminamos
         $this->assertTrue($doc->delete(), 'document-cant-delete');
+        $this->assertTrue($sequence->delete(), 'document-sequence-cant-delete');
+        $this->assertTrue($customer->getDefaultAddress()->delete(), 'address-cant-delete');
+        $this->assertTrue($customer->delete(), 'customer-cant-delete');
+    }
+
+    public function testDefaultPatternUsesLongnumero(): void
+    {
+        // los valores por defecto de una secuencia nueva
+        $sequence = new SecuenciaDocumento();
+        $this->assertEquals(1, $sequence->longnumero, 'document-sequence-bad-default-longnumero');
+        $this->assertEquals('{EJE}{SERIE}{0NUM}', $sequence->patron, 'document-sequence-bad-default-pattern');
+
+        // eliminamos todas las secuencias de PresupuestoCliente
+        $this->deleteSequences($sequence);
+
+        // creamos un cliente
+        $customer = $this->getRandomCustomer();
+        $this->assertTrue($customer->save(), 'customer-cant-save');
+
+        // el primer presupuesto crea la secuencia con el patrón por defecto
+        $doc1 = new PresupuestoCliente();
+        $doc1->setSubject($customer);
+        $this->assertTrue($doc1->save(), 'document-cant-save');
+        $this->assertTrue($sequence->loadWhereEq('tipodoc', 'PresupuestoCliente'), 'document-sequence-not-created');
+
+        // al aumentar la longitud, los siguientes códigos se rellenan con ceros
+        $sequence->longnumero = 6;
+        $this->assertTrue($sequence->save(), 'document-sequence-cant-save');
+
+        $doc2 = new PresupuestoCliente();
+        $doc2->setSubject($customer);
+        $this->assertTrue($doc2->save(), 'document-cant-save');
+        $this->assertEquals('PRE' . $doc2->codejercicio . $doc2->codserie . '000002', $doc2->codigo, 'document-bad-codigo');
+
+        // eliminamos
+        $this->assertTrue($doc2->delete(), 'document-cant-delete');
+        $this->assertTrue($doc1->delete(), 'document-cant-delete');
         $this->assertTrue($sequence->delete(), 'document-sequence-cant-delete');
         $this->assertTrue($customer->getDefaultAddress()->delete(), 'address-cant-delete');
         $this->assertTrue($customer->delete(), 'customer-cant-delete');

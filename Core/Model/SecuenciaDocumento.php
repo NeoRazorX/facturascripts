@@ -87,7 +87,7 @@ class SecuenciaDocumento extends ModelClass
         parent::clear();
         $this->idempresa = Tools::settings('default', 'idempresa');
         $this->inicio = 1;
-        $this->longnumero = 6;
+        $this->longnumero = 1;
         $this->mantenerfecha = false;
         $this->numero = 1;
         $this->patron = '{EJE}{SERIE}{0NUM}';
