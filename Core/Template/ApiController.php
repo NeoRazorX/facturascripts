@@ -20,6 +20,7 @@
 namespace FacturaScripts\Core\Template;
 
 use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Contract\ControllerInterface;
 use FacturaScripts\Core\Internal\RateLimiter;
@@ -37,6 +38,7 @@ abstract class ApiController implements ControllerInterface
     const API_VERSION = 3;
     const INCIDENT_EXPIRATION_TIME = 600;
     const IP_LIST = 'api-ip-list';
+    const LOG_CONTEXT_KEY = 'idapikey';
     const MAX_INCIDENT_COUNT = 5;
     const RATE_LIMIT_PREFIX = 'api-';
     const RATE_LIMIT_WINDOW = 60;
@@ -103,6 +105,10 @@ abstract class ApiController implements ControllerInterface
             $this->saveIncident();
             throw new KernelException('InvalidApiToken', Tools::trans('auth-token-invalid'));
         }
+
+        // identificamos la API key en el contexto de los mensajes del log de esta petición
+        // (la clave de config.php no tiene registro)
+        MiniLog::setContext(self::LOG_CONTEXT_KEY, $this->apiKey->id ? (string)$this->apiKey->id : 'config');
 
         // comprobamos el límite de peticiones por minuto
         $this->checkRateLimit();
