@@ -378,7 +378,7 @@ final class Kernel
      */
     public static function version(): float
     {
-        return 2026.85;
+        return 2026.9;
     }
 
     /**
