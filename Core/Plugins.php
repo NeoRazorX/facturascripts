@@ -95,6 +95,9 @@ final class Plugins
             self::$plugins[] = $plugin;
         }
 
+        // el nombre y la versión que se instalan, para el mensaje del log
+        $installed = $plugin->name . ' ' . $plugin->version;
+
         // si el plugin estaba activado, marcamos el post_enable
         $plugin = self::get($plugin->name);
         if ($plugin->enabled) {
@@ -109,8 +112,8 @@ final class Plugins
             self::deploy(true, true);
         }
 
-        Tools::log()->notice('plugin-installed', ['%pluginName%' => $plugin->name]);
-        Tools::log('core')->notice('plugin-installed', ['%pluginName%' => $plugin->name]);
+        Tools::log()->notice('plugin-installed', ['%pluginName%' => $installed]);
+        Tools::log('core')->notice('plugin-installed', ['%pluginName%' => $installed]);
         return true;
     }
 

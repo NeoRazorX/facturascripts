@@ -120,7 +120,14 @@ final class PluginsTest extends TestCase
         // obtenemos la lista de plugin
         $initialList = Plugins::list();
 
-        $this->assertTrue(Plugins::add(__DIR__ . '/../__files/TestPlugin2.zip'));
+        $zipPath = __DIR__ . '/../__files/TestPlugin2.zip';
+        $this->assertTrue(Plugins::add($zipPath));
+
+        // comprobamos que el mensaje del log incluye la versión instalada
+        $version = Plugin::getFromZip($zipPath)->version;
+        $messages = MiniLog::read('core', ['notice']);
+        $this->assertNotEmpty($messages);
+        $this->assertSame('TestPlugin2 ' . $version, end($messages)['context']['%pluginName%']);
 
         // comprobamos que se ha añadido un plugin
         $this->assertCount(count($initialList) + 1, Plugins::list());
