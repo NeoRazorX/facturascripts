@@ -174,6 +174,11 @@ class EditUser extends EditController
 
     protected function editAction(): bool
     {
+        // en la pestaña de roles el code del formulario es el id del RoleUser, no el nick
+        if ($this->active === 'EditRoleUser') {
+            return $this->editRoleUserAction();
+        }
+
         // impedimos cambiar el nick: el nick es inmutable una vez creado
         $code = $this->request->input('code', '');
         if (
@@ -275,6 +280,29 @@ class EditUser extends EditController
         }
 
         return $pageList;
+    }
+
+    /**
+     * Edita un rol del usuario desde la pestaña EditRoleUser. Solo el admin, y solo
+     * roles del usuario de la URL: no se puede mover un rol a otro usuario.
+     */
+    private function editRoleUserAction(): bool
+    {
+        $nick = $this->request->query('code', '');
+        $roleUser = new RoleUser();
+        if (
+            false === $this->user->admin
+            || $nick === ''
+            || false === $roleUser->load($this->request->input('code', ''))
+            || $roleUser->nick !== $nick
+            || $this->request->input('nick', $nick) !== $nick
+        ) {
+            Tools::log()->warning('not-allowed-modify');
+            return false;
+        }
+
+        $this->permissions->allowUpdate = true;
+        return parent::editAction();
     }
 
     protected function insertAction(): bool
