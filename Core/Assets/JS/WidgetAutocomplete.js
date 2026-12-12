@@ -43,6 +43,62 @@ function widgetAutocompleteGetData(formId, formData, term) {
     return formData;
 }
 
+function widgetAutocompleteHighlight(container, text, term) {
+    // resalta en negrita las coincidencias con el texto buscado, sin interpretar HTML
+    text = String(text);
+    var search = String(term || "").trim().toLowerCase();
+    var lower = text.toLowerCase();
+    var pos = 0;
+    var idx = search === "" ? -1 : lower.indexOf(search, pos);
+    while (idx !== -1) {
+        container.append(document.createTextNode(text.substring(pos, idx)));
+        container.append($("<strong>").text(text.substring(idx, idx + search.length)));
+        pos = idx + search.length;
+        idx = lower.indexOf(search, pos);
+    }
+    container.append(document.createTextNode(text.substring(pos)));
+    return container;
+}
+
+function widgetAutocompleteRenderItem(ul, item, term, codeFirst) {
+    // la descripción a la izquierda y el código, más discreto, a la derecha
+    var wrapper = $("<div>").addClass("d-flex justify-content-between align-items-center gap-3");
+    if (item.key === null) {
+        wrapper.append($("<span>").addClass("opacity-75").text(item.value));
+        return $("<li>").append(wrapper).appendTo(ul);
+    }
+
+    if (codeFirst) {
+        // para descripciones largas: primero el código y después la descripción recortada,
+        // con un ancho máximo para que no ocupe toda la pantalla
+        ul.css("max-width", "min(40rem, 95vw)");
+        wrapper.removeClass("justify-content-between");
+        wrapper.append(widgetAutocompleteHighlight($("<span>").addClass("text-nowrap"), item.key, term));
+        if (item.extra) {
+            // dato adicional, como la referencia del proveedor
+            var extra = $("<span>").addClass("badge text-bg-light border fw-normal text-nowrap");
+            if (item.extraIcon) {
+                extra.append($("<i>").addClass(item.extraIcon + " me-1").attr("aria-hidden", "true"));
+            }
+            wrapper.append(widgetAutocompleteHighlight(extra, item.extra, term));
+        }
+        if (String(item.key) !== String(item.value)) {
+            wrapper.append(widgetAutocompleteHighlight(
+                $("<span>").addClass("small opacity-75 text-truncate").css("min-width", 0).attr("title", item.value),
+                item.value,
+                term
+            ));
+        }
+        return $("<li>").append(wrapper).appendTo(ul);
+    }
+
+    wrapper.append(widgetAutocompleteHighlight($("<span>"), item.value, term));
+    if (String(item.key) !== String(item.value)) {
+        wrapper.append(widgetAutocompleteHighlight($("<span>").addClass("small opacity-75 text-nowrap"), item.key, term));
+    }
+    return $("<li>").append(wrapper).appendTo(ul);
+}
+
 $(document).ready(function () {
     $(".widget-autocomplete").each(function () {
         var data = {
@@ -63,15 +119,7 @@ $(document).ready(function () {
                     data: widgetAutocompleteGetData(formId, data, request.term),
                     dataType: "json",
                     success: function (results) {
-                        var values = [];
-                        results.forEach(function (element) {
-                            if (element.key === null || element.key === element.value) {
-                                values.push(element);
-                            } else {
-                                values.push({key: element.key, value: element.key + " | " + element.value});
-                            }
-                        });
-                        response(values);
+                        response(results);
                     },
                     error: function (msg, textStatus, errorThrown) {
                         console.log('widget-autocomplete AJAX ERROR');
@@ -84,19 +132,29 @@ $(document).ready(function () {
                 });
             },
             select: function (event, ui) {
-                if (ui.item.key !== null) {
-                    $("form[id=" + formId + "] input[name=" + data.field + "]").val(ui.item.key);
-                    var value = ui.item.value.split(" | ");
-                    if (value.length > 1) {
-                        ui.item.value = value[1];
-                    } else {
-                        ui.item.value = value[0];
-                    }
+                if (ui.item.key === null) {
+                    // el aviso de que no hay resultados no es un valor seleccionable
+                    return false;
                 }
+                $("form[id=" + formId + "] input[name=" + data.field + "]").val(ui.item.key);
+            },
+            focus: function (event, ui) {
+                // al recorrer la lista con el teclado no escribimos el aviso en el campo
+                return ui.item.key !== null;
             },
             open: function (event, ui) {
                 $(this).autocomplete('widget').css('z-index', 1500);
                 return false;
+            }
+        }).autocomplete("instance")._renderItem = function (ul, item) {
+            return widgetAutocompleteRenderItem(ul, item, this.term);
+        };
+
+        // si el usuario vacía el campo, también quitamos el valor seleccionado
+        // para que al guardar no se conserve el anterior
+        $(this).on("input", function (event) {
+            if (event.target.value === "") {
+                $("form[id=" + formId + "] input[name=" + data.field + "]").val("");
             }
         });
 

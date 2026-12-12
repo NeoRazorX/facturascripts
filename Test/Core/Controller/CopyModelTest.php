@@ -21,12 +21,15 @@ namespace FacturaScripts\Test\Core\Controller;
 
 use FacturaScripts\Core\Base\ControllerPermissions;
 use FacturaScripts\Core\Base\MiniLog;
+use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Controller\CopyModel;
 use FacturaScripts\Core\Request;
 use FacturaScripts\Core\Response;
 use FacturaScripts\Dinamic\Model\Agente;
 use FacturaScripts\Dinamic\Model\Cliente;
+use FacturaScripts\Dinamic\Model\Page;
 use FacturaScripts\Dinamic\Model\PresupuestoCliente;
+use FacturaScripts\Dinamic\Model\Producto;
 use FacturaScripts\Dinamic\Model\User;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use FacturaScripts\Test\Traits\RandomDataTrait;
@@ -35,6 +38,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Comprueba que CopyModel respeta "solo datos propios" con los clientes:
  * ni los sugiere en el autocompletar ni permite crear documentos para ellos.
+ * También que copiar exige permiso de modificación.
  */
 final class CopyModelTest extends TestCase
 {
@@ -129,6 +133,47 @@ final class CopyModelTest extends TestCase
         }
     }
 
+    public function testCopyNeedsUpdatePermission(): void
+    {
+        $product = $this->getRandomProduct();
+        $this->assertTrue($product->save());
+        $admin = new User();
+        $this->assertTrue($admin->load('admin'));
+        $employee = $this->getRandomUser();
+        $this->assertTrue($employee->save());
+        $pageCreated = $this->ensurePage('EditProducto');
+
+        try {
+            // con la página en solo lectura no se copia, ni siquiera un administrador
+            $controller = $this->copyProduct($product, $admin, false, $this->marker . 'A');
+            $this->assertFalse((new Producto())->loadWhereEq('referencia', $this->marker . 'A'));
+            $this->assertSame($product->referencia, $controller->model->referencia);
+            MiniLog::clear();
+
+            // sin acceso a la página del producto, ni se copia ni se muestra el original
+            $controller = $this->copyProduct($product, $employee, true, $this->marker . 'B');
+            $this->assertFalse((new Producto())->loadWhereEq('referencia', $this->marker . 'B'));
+            $this->assertEmpty($controller->model->referencia);
+            MiniLog::clear();
+
+            // con permiso de modificación en las dos páginas, se copia
+            $this->copyProduct($product, $admin, true, $this->marker . 'C');
+            $copy = new Producto();
+            $this->assertTrue($copy->loadWhereEq('referencia', $this->marker . 'C'));
+            $this->assertTrue($copy->delete());
+        } finally {
+            $product->delete();
+            $employee->delete();
+            if ($pageCreated) {
+                $page = new Page();
+                if ($page->load('EditProducto')) {
+                    $page->delete();
+                }
+                Cache::clear();
+            }
+        }
+    }
+
     protected function setUp(): void
     {
         MiniLog::clear();
@@ -193,6 +238,50 @@ final class CopyModelTest extends TestCase
         $response = new Response();
         $response->disableSend(true);
         $controller->setResponse($response);
+        return $controller;
+    }
+
+    /**
+     * Las comprobaciones de permisos necesitan que la página exista. Devuelve true si la ha creado.
+     */
+    private function ensurePage(string $name): bool
+    {
+        if (Page::nameExists($name)) {
+            return false;
+        }
+
+        $page = new Page();
+        $page->name = $name;
+        $page->title = $name;
+        $page->menu = 'warehouse';
+        $this->assertTrue($page->save());
+        Cache::clear();
+        return true;
+    }
+
+    private function copyProduct(Producto $product, User $user, bool $allowUpdate, string $reference): TestableCopyModel
+    {
+        $controller = new TestableCopyModel('CopyModel', '/CopyModel');
+        $controller->multiRequestProtection->clearSeed();
+        $controller->multiRequestProtection->addSeed($user->nick);
+        $token = $controller->multiRequestProtection->newToken();
+        $controller->multiRequestProtection->clearSeed();
+
+        $controller->request = new Request(['request' => [
+            'action' => 'save',
+            'code' => $product->idproducto,
+            'descripcion' => 'copy',
+            'model' => 'Producto',
+            'multireqtoken' => $token,
+            'referencia' => $reference,
+        ]]);
+
+        $permissions = new ControllerPermissions();
+        $permissions->set(true, 1, false, $allowUpdate);
+
+        $response = new Response();
+        $response->disableSend(true);
+        $controller->privateCore($response, $user, $permissions);
         return $controller;
     }
 

@@ -134,6 +134,42 @@ class EditAsiento extends PanelController
     }
 
     /**
+     * Crea una subcuenta desde el buscador de subcuentas y la añade como nueva línea del asiento.
+     */
+    protected function createSubaccountAction(): bool
+    {
+        $this->setTemplate(false);
+        $model = $this->getModel();
+        if (false === AccountingModalHTML::canCreateSubaccount($model, $this->user)) {
+            Tools::log()->warning('not-allowed-modify');
+            return $this->sendCreateSubaccountResponse($model);
+        } elseif (false === $this->validateFormToken()) {
+            return $this->sendCreateSubaccountResponse($model);
+        }
+
+        $formData = json_decode((string)$this->request->input('data', ''), true);
+        if (false === is_array($formData)) {
+            Tools::log()->warning('invalid-request');
+            return $this->sendCreateSubaccountResponse($model);
+        }
+
+        // aplicamos primero la cabecera para crear la subcuenta en el ejercicio de la fecha del asiento
+        $lines = $model->getLines();
+        AccountingHeaderHTML::apply($model, $formData);
+        $subaccount = AccountingModalHTML::createSubaccount($model, $formData);
+        if (null === $subaccount) {
+            return $this->sendCreateSubaccountResponse($model);
+        }
+
+        // añadimos la nueva subcuenta como una línea más del asiento
+        $formData['action'] = 'new-line';
+        $formData['new_subaccount'] = $subaccount->codsubcuenta;
+        AccountingFooterHTML::apply($model, $formData);
+        AccountingLineHTML::apply($model, $lines, $formData);
+        return $this->sendCreateSubaccountResponse($model, $lines);
+    }
+
+    /**
      * Inserts the views or tabs to display.
      */
     protected function createViews()
@@ -208,6 +244,9 @@ class EditAsiento extends PanelController
         switch ($action) {
             case 'add-file':
                 return $this->addFileAction();
+
+            case 'create-subaccount':
+                return $this->createSubaccountAction();
 
             case 'delete-file':
                 return $this->deleteFileAction();
@@ -403,6 +442,24 @@ class EditAsiento extends PanelController
 
         $this->response->json(['ok' => true, 'newurl' => $model->url() . '&action=save-ok']);
         $this->dataBase->commit();
+        return false;
+    }
+
+    /**
+     * @param Asiento $model
+     * @param Partida[]|null $lines las líneas a pintar, o null si no se ha creado la subcuenta
+     */
+    protected function sendCreateSubaccountResponse(Asiento $model, ?array $lines = null): bool
+    {
+        $this->response->json([
+            'header' => null === $lines ? '' : AccountingHeaderHTML::render($model),
+            'lines' => null === $lines ? '' : AccountingLineHTML::render($lines, $model),
+            'footer' => null === $lines ? '' : AccountingFooterHTML::render($model),
+            'list' => '',
+            'messages' => Tools::log()::read('master', $this->logLevels),
+            'multireqtoken' => $this->multiRequestProtection->newToken(),
+            'subaccountCreated' => null !== $lines,
+        ]);
         return false;
     }
 

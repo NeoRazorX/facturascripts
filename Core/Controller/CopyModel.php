@@ -34,6 +34,7 @@ use FacturaScripts\Dinamic\Model\Asiento;
 use FacturaScripts\Dinamic\Model\Cliente;
 use FacturaScripts\Dinamic\Model\CodeModel;
 use FacturaScripts\Dinamic\Model\Contacto;
+use FacturaScripts\Dinamic\Model\Page;
 use FacturaScripts\Dinamic\Model\Proveedor;
 use FacturaScripts\Dinamic\Model\User;
 
@@ -98,9 +99,10 @@ class CopyModel extends Controller
         } elseif (false === $this->loadModel()) {
             Tools::log()->warning('record-not-found');
             return;
-        } elseif (false === $this->checkOwnerData($this->model)) {
-            // no permitimos copiar registros ajenos
+        } elseif (false === $this->canUseModelPage() || false === $this->checkOwnerData($this->model)) {
+            // no permitimos ver ni copiar registros de páginas sin acceso, ni registros ajenos
             Tools::log()->warning('access-denied');
+            $this->model->clear();
             return;
         }
 
@@ -126,6 +128,12 @@ class CopyModel extends Controller
         }
 
         if ($action === 'save') {
+            // copiar es crear: hace falta permiso de modificación aquí y en la página del registro
+            if (false === $this->permissions->allowUpdate || false === $this->canUseModelPage('update')) {
+                Tools::log()->warning('not-allowed-modify');
+                return;
+            }
+
             switch ($this->modelClass) {
                 case 'AlbaranCliente':
                 case 'FacturaCliente':
@@ -189,6 +197,16 @@ class CopyModel extends Controller
         }
 
         $this->response->json($results);
+    }
+
+    /**
+     * Indica si el usuario tiene el permiso indicado en la página de edición del modelo.
+     * Los modelos sin página de edición propia (por ejemplo, de plugins) no se restringen aquí.
+     */
+    protected function canUseModelPage(string $permission = 'access'): bool
+    {
+        $pageName = 'Edit' . $this->modelClass;
+        return false === Page::nameExists($pageName) || $this->user->can($pageName, $permission);
     }
 
     /**

@@ -34,8 +34,13 @@ use FacturaScripts\Core\Where;
  */
 class APIModel extends APIResourceClass
 {
-    /** @var string[] */
-    private static $excluded_models = ['CodeModel', 'TotalModel'];
+    /**
+     * AttachedFile y ProductoImagen tienen controlador propio (ApiAttachedFiles y ApiProductoImagen)
+     * con comprobaciones que este recurso genérico no hace, así que no se exponen desde aquí.
+     *
+     * @var string[]
+     */
+    private static $excluded_models = ['AttachedFile', 'CodeModel', 'ProductoImagen', 'TotalModel'];
 
     /**
      * ModelClass object.

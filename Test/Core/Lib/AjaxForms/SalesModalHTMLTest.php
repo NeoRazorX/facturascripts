@@ -30,7 +30,9 @@ use FacturaScripts\Core\Model\PresupuestoCliente;
 use FacturaScripts\Core\Model\Producto;
 use FacturaScripts\Core\Model\ProductoImagen;
 use FacturaScripts\Core\Model\Stock;
+use FacturaScripts\Core\Model\User;
 use FacturaScripts\Core\Model\Variante;
+use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
@@ -76,6 +78,44 @@ final class SalesModalHTMLTest extends TestCase
         $this->assertTrue($this->product->save(), 'product-cant-save');
 
         $this->invoices = [];
+    }
+
+    public function testCustomerListSearch(): void
+    {
+        $num = mt_rand(1, 99999);
+        $this->customer->nombre = 'Cliente Buscador ' . $num;
+        $this->customer->razonsocial = 'Razón & Social ' . $num;
+        $this->customer->cifnif = 'ZX' . $num;
+        $this->assertTrue($this->customer->save(), 'customer-cant-save');
+        $select = "value = '" . $this->customer->codcliente . "'";
+
+        // el listado depende de los permisos del usuario de la sesión
+        $user = new User();
+        $user->nick = 'modal-test';
+        Session::set('user', $user);
+
+        // por nombre, sin distinguir mayúsculas: la coincidencia sale en negrita
+        $html = SalesModalHTML::renderCustomerList('  buscador ' . $num . ' ');
+        $this->assertStringContainsString($select, $html);
+        $this->assertStringContainsString('Cliente <strong>Buscador ' . $num . '</strong>', $html);
+        $this->assertStringContainsString('<small>(Razón &amp; Social ' . $num . ')</small>', $html);
+        $this->assertStringNotContainsString('</span>)', $html);
+
+        // por cif/nif y por razón social
+        $html = SalesModalHTML::renderCustomerList('zx' . $num);
+        $this->assertStringContainsString($select, $html);
+        $this->assertStringContainsString('<strong>ZX' . $num . '</strong>', $html);
+        $this->assertStringContainsString($select, SalesModalHTML::renderCustomerList('& social ' . $num));
+
+        // sin resultados
+        $html = SalesModalHTML::renderCustomerList('no-existe-' . $num);
+        $this->assertStringContainsString('<td colspan="2"', $html);
+        $this->assertStringNotContainsString('clickableRow', $html);
+
+        // los clientes dados de baja no se muestran
+        $this->customer->fechabaja = Tools::date();
+        $this->assertTrue($this->customer->save(), 'customer-cant-save');
+        $this->assertStringNotContainsString($select, SalesModalHTML::renderCustomerList('buscador ' . $num));
     }
 
     public function testEmptyListSpansAllColumns(): void
@@ -287,6 +327,7 @@ final class SalesModalHTMLTest extends TestCase
             $invoice->delete();
         }
 
+        Session::set('user', null);
         $this->product->delete();
         $this->customer->getDefaultAddress()->delete();
         $this->customer->delete();

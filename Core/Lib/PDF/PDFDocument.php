@@ -303,7 +303,7 @@ abstract class PDFDocument extends PDFCore
             $data = [];
             foreach ($this->getLineHeaders() as $key => $value) {
                 if (
-                    property_exists($line, 'mostrar_precio') &&
+                    $line->hasColumn('mostrar_precio') &&
                     $line->mostrar_precio === false &&
                     in_array($key, ['pvpunitario', 'dtopor', 'dtopor2', 'pvptotal', 'iva', 'recargo', 'irpf'], true)
                 ) {
@@ -312,7 +312,7 @@ abstract class PDFDocument extends PDFCore
 
                 if ($key === 'referencia') {
                     $data[$key] = empty($line->{$key}) ? Tools::fixHtml($line->descripcion) : Tools::fixHtml($line->{$key} . " - " . $line->descripcion);
-                } elseif ($key === 'cantidad' && property_exists($line, 'mostrar_cantidad')) {
+                } elseif ($key === 'cantidad' && $line->hasColumn('mostrar_cantidad')) {
                     $data[$key] = $line->mostrar_cantidad ? $line->{$key} : '';
                 } elseif ($value['type'] === 'percentage') {
                     $data[$key] = Tools::number($line->{$key}) . '%';
@@ -325,7 +325,7 @@ abstract class PDFDocument extends PDFCore
 
             $tableData[] = $data;
 
-            if (property_exists($line, 'salto_pagina') && $line->salto_pagina) {
+            if ($line->hasColumn('salto_pagina') && $line->salto_pagina) {
                 $this->removeEmptyCols($tableData, $headers, Tools::number(0));
                 $this->pdf->ezTable($tableData, $headers, '', $tableOptions);
                 $tableData = [];
@@ -546,9 +546,9 @@ abstract class PDFDocument extends PDFCore
                     'value' => $model->codigorect . ', ' . $original->fecha
                 ];
             }
-        } elseif (property_exists($model, 'numproveedor') && $model->numproveedor) {
+        } elseif ($model->hasColumn('numproveedor') && $model->numproveedor) {
             $tableData[3] = ['key' => $this->i18n->trans('numsupplier'), 'value' => $model->numproveedor];
-        } elseif (property_exists($model, 'numero2') && $model->numero2) {
+        } elseif ($model->hasColumn('numero2') && $model->numero2) {
             $tableData[3] = ['key' => $this->i18n->trans('number2'), 'value' => $model->numero2];
         } else {
             $tableData[3] = ['key' => $this->i18n->trans('serie'), 'value' => $serie->descripcion];

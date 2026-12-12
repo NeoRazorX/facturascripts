@@ -19,6 +19,7 @@
     let keyupInputName = null;
     let findProductController = null;
     let findProductQuery = '';
+    let findProductPicked = false;
 
     function changeColumn(btn) {
         $(btn).addClass('active').siblings().removeClass('active');
@@ -34,36 +35,46 @@
     }
 
     function findProduct() {
-        $("#findProductInput").autocomplete({
+        // el campo no existe hasta que el documento tiene cliente
+        const productSearch = $("#findProductInput").autocomplete({
             source: function (request, response) {
                 $.ajax({
                     method: "POST",
                     url: '{{ fsc.url() }}',
-                    data: {action: 'autocomplete-product', term: request.term},
+                    data: {
+                        action: 'autocomplete-product',
+                        codcliente: document.forms['salesForm']['codcliente']?.value ?? '',
+                        term: request.term
+                    },
                     dataType: "json",
                     success: function (results) {
-                        let values = [];
-                        results.forEach(function (element) {
-                            if (element.key === null || element.key === element.value) {
-                                values.push(element);
-                            } else {
-                                values.push({key: element.key, value: element.key + " | " + element.value});
-                            }
-                        });
-                        response(values);
+                        response(results);
                     },
                     error: function (msg) {
                         alert(msg.status + " " + msg.responseText);
                     }
                 });
             },
+            focus: function (event, ui) {
+                // al recorrer la lista, en el campo se muestra la referencia
+                if (ui.item.key !== null) {
+                    $(this).val(ui.item.key);
+                }
+                return false;
+            },
             select: function (event, ui) {
                 if (ui.item.key !== null) {
-                    const value = ui.item.value.split(" | ");
-                    salesFormAction("fast-product", value[0]);
+                    $(this).val(ui.item.key);
+                    salesFormAction("fast-product", ui.item.key);
                 }
+                return false;
             }
-        });
+        }).autocomplete("instance");
+        if (productSearch) {
+            productSearch._renderItem = function (ul, item) {
+                return widgetAutocompleteRenderItem(ul, item, this.term, true);
+            };
+        }
     }
 
     function salesFastLine(e) {
@@ -395,6 +406,12 @@
             return false;
         }
 
+        // el intro ya ha añadido el producto marcado en el listado: no buscamos
+        if (findProductPicked && event.key === 'Enter' && event.target && event.target.name === 'fp_query') {
+            findProductPicked = false;
+            return false;
+        }
+
         // usamos un contador y un temporizador para solamente procesar la última llamada
         waitCounter++;
         let waitNum = waitCounter;
@@ -608,6 +625,35 @@
     });
     {% endif %}
 
+    // en el buscador de productos: las flechas cambian de fila e intro añade el producto marcado
+    $(document).on('keydown', '#productModalInput', function (event) {
+        findProductPicked = false;
+        const rows = $('#findProductList tr.clickableRow');
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            let index = rows.index(rows.filter('.table-active'));
+            index += event.key === 'ArrowDown' ? 1 : -1;
+            const row = rows.eq(Math.max(0, Math.min(index, rows.length - 1)));
+            rows.removeClass('table-active');
+            if (row.length) {
+                row.addClass('table-active');
+                row[0].scrollIntoView({block: 'nearest'});
+            }
+        } else if (event.key === 'Enter' && !event.isComposing) {
+            const row = rows.filter('.table-active').first();
+            if (row.length) {
+                event.preventDefault();
+                findProductPicked = true;
+                row[0].click();
+            }
+        }
+    });
+
+    // al cambiar el texto, la fila marcada ya no corresponde a la búsqueda
+    $(document).on('input', '#productModalInput', function () {
+        $('#findProductList tr.clickableRow').removeClass('table-active');
+    });
+
     $(document).ready(function () {
         findProduct();
 
@@ -615,37 +661,13 @@
             $('#btnFindCustomerModal').click();
         }
 
-        $("#findCustomerInput").autocomplete({
-            autoFocus: true,
-            source: function (request, response) {
-                $.ajax({
-                    method: "POST",
-                    url: '{{ fsc.url() }}',
-                    data: {action: 'find-customer', term: request.term},
-                    dataType: "json",
-                    success: function (results) {
-                        response(results);
-                    },
-                    error: function (msg) {
-                        alert(msg.status + " " + msg.responseText);
-                    }
-                });
-            },
-            select: function (event, ui) {
-                if (ui.item.key !== null) {
-                    const value = ui.item.value.split(" | ");
-                    if (value.length > 1) {
-                        document.forms['salesForm']['codcliente'].value = value[0];
-                        ui.item.value = value[1];
-                    }
-                    $("#findCustomerModal").modal("hide");
-                    salesFormAction("set-customer", "0");
-                }
-            },
-            open: function (event, ui) {
-                $(this).autocomplete('widget').css('z-index', 1500);
-                return false;
-            }
+        // el buscador filtra el listado del modal
+        modalListSearch({
+            input: "#findCustomerInput",
+            list: "#findCustomerList",
+            button: "#findCustomerBtn",
+            action: "find-customer-list",
+            url: '{{ fsc.url() }}'
         });
     });
 </script>

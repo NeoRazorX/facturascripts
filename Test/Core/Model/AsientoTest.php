@@ -398,13 +398,17 @@ final class AsientoTest extends TestCase
         // obtenemos una fecha posterior a la de cierre del ejercicio
         $nextDate = date(Tools::DATE_STYLE, strtotime($exercise->fechafin . ' +1 day'));
 
+        // comprobamos si ya existe el ejercicio siguiente antes de guardar el asiento con esa fecha,
+        // porque al guardarlo se crea el ejercicio aunque el asiento no se guarde
+        $nextExercise = new Ejercicio();
+        $nextExercise->idempresa = $exercise->idempresa;
+        $nextExists = $nextExercise->loadFromDate($nextDate, true, false);
+
         // asignamos esa fecha al asiento
         $asiento->fecha = $nextDate;
         $this->assertFalse($asiento->save(), 'asiento-can-set-date-after-exercise-end');
 
         // obtenemos el ejercicio siguiente
-        $nextExercise = new Ejercicio();
-        $nextExercise->idempresa = $exercise->idempresa;
         $this->assertTrue($nextExercise->loadFromDate($nextDate), 'can-not-load-next-exercise');
 
         // cambiamos el ejercicio del asiento
@@ -414,7 +418,12 @@ final class AsientoTest extends TestCase
 
         // eliminamos
         $this->assertTrue($asiento->delete(), 'asiento-cant-delete-7');
-        $this->assertTrue($nextExercise->delete(), 'next-exercise-cant-delete');
+
+        // eliminamos el ejercicio siguiente solo si lo ha creado este test:
+        // puede ser el del año actual, que usan otros tests con su plan contable
+        if (false === $nextExists) {
+            $this->assertTrue($nextExercise->delete(), 'next-exercise-cant-delete');
+        }
     }
 
     public function testRenumber(): void

@@ -19,9 +19,12 @@
 
 namespace FacturaScripts\Core\Lib\AjaxForms;
 
+use FacturaScripts\Core\Model\User;
+use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Model\Asiento;
+use FacturaScripts\Dinamic\Model\Cuenta;
 use FacturaScripts\Dinamic\Model\Subcuenta;
 
 /**
@@ -44,6 +47,63 @@ class AccountingModalHTML
         self::$query = isset($formData['fp_query']) ? Tools::noHtml(mb_strtolower($formData['fp_query'], 'UTF8')) : '';
     }
 
+    /**
+     * Indica si el usuario puede crear subcuentas desde el buscador del asiento.
+     */
+    public static function canCreateSubaccount(Asiento $model, ?User $user = null): bool
+    {
+        $user = $user ?? Session::user();
+        return $model->editable && $user->can('EditSubcuenta', 'update');
+    }
+
+    /**
+     * Crea en el ejercicio del asiento la subcuenta indicada en el formulario de nueva subcuenta.
+     * Devuelve null si no se ha podido crear.
+     */
+    public static function createSubaccount(Asiento $model, array $formData): ?Subcuenta
+    {
+        $code = $formData['newsubaccount_codsubcuenta'] ?? '';
+        $description = $formData['newsubaccount_descripcion'] ?? '';
+        if (false === is_string($code) || false === is_string($description)) {
+            Tools::log()->warning('invalid-request');
+            return null;
+        }
+
+        if (empty($model->codejercicio)) {
+            $model->setDate($model->fecha);
+        }
+
+        $subaccount = new Subcuenta();
+        $subaccount->codejercicio = $model->codejercicio;
+        $subaccount->codsubcuenta = $subaccount->transformCodsubcuenta($code, $model->codejercicio);
+        $subaccount->descripcion = trim($description);
+        if ($subaccount->codsubcuenta === '') {
+            Tools::log()->warning('field-required', ['%field%' => Tools::trans('code')]);
+            return null;
+        }
+
+        // ¿ya existe en el ejercicio?
+        $where = [
+            Where::eq('codejercicio', $subaccount->codejercicio),
+            Where::eq('codsubcuenta', $subaccount->codsubcuenta),
+        ];
+        if (Subcuenta::count($where) > 0) {
+            Tools::log()->warning('record-already-exists');
+            return null;
+        }
+
+        // la cuenta padre es la de código más largo con el que empieza la subcuenta
+        $account = static::findParentAccount($subaccount->codsubcuenta, $subaccount->codejercicio);
+        if (false === $account->exists()) {
+            Tools::log()->warning('account-parent-error');
+            return null;
+        }
+
+        $subaccount->codcuenta = $account->codcuenta;
+        $subaccount->idcuenta = $account->idcuenta;
+        return $subaccount->save() ? $subaccount : null;
+    }
+
     public static function render(Asiento $model): string
     {
         return static::modalSubaccount($model);
@@ -61,7 +121,7 @@ class AccountingModalHTML
 
             $tbody .= '<tr class="' . $cssClass . '" data-subaccount="' . $code . '" onclick="' . $onclick . '">'
                 . '<td><b>' . $code . '</b> ' . $description . '</td>'
-                . '<td class="text-end">' . Tools::money($subaccount->saldo) . '</td>'
+                . '<td class="text-end text-nowrap">' . Tools::money($subaccount->saldo) . '</td>'
                 . '</tr>';
         }
 
@@ -78,6 +138,22 @@ class AccountingModalHTML
             . '</thead>'
             . '<tbody>' . $tbody . '</tbody>'
             . '</table>';
+    }
+
+    protected static function findParentAccount(string $code, string $codejercicio): Cuenta
+    {
+        $account = new Cuenta();
+        for ($length = strlen($code) - 1; $length > 0; $length--) {
+            $where = [
+                Where::eq('codejercicio', $codejercicio),
+                Where::eq('codcuenta', substr($code, 0, $length)),
+            ];
+            if ($account->loadWhere($where)) {
+                break;
+            }
+        }
+
+        return $account;
     }
 
     protected static function getSubaccounts(Asiento $model): array
@@ -104,7 +180,7 @@ class AccountingModalHTML
                 break;
         }
 
-        return Subcuenta::all($where, $order);
+        return Subcuenta::all($where, $order, 0, 50);
     }
 
     protected static function html(?string $text): string
@@ -113,8 +189,52 @@ class AccountingModalHTML
         return htmlspecialchars($decoded, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    protected static function modalNewSubaccount(): string
+    {
+        return '<div class="modal" id="newSubaccountModal" tabindex="-1" aria-hidden="true">'
+            . '<div class="modal-dialog">'
+            . '<div class="modal-content">'
+            . '<div class="modal-header">'
+            . '<h5 class="modal-title"><i class="fa-solid fa-book fa-fw me-1"></i> ' . Tools::trans('new-subaccount') . '</h5>'
+            . '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>'
+            . '</div>'
+            . '<div class="modal-body" onkeydown="return newSubaccountKeyDown(event);">'
+            . '<div class="mb-3">'
+            . '<label for="newSubaccountCode" class="form-label">' . Tools::trans('code') . '</label>'
+            . '<input type="text" name="newsubaccount_codsubcuenta" id="newSubaccountCode" class="form-control"'
+            . ' maxlength="15" autocomplete="off" required>'
+            . '<div class="form-text">' . Tools::trans('account-dot-code') . '</div>'
+            . '</div>'
+            . '<div>'
+            . '<label for="newSubaccountDescription" class="form-label">' . Tools::trans('description') . '</label>'
+            . '<input type="text" name="newsubaccount_descripcion" id="newSubaccountDescription" class="form-control"'
+            . ' maxlength="255" autocomplete="off" required>'
+            . '</div>'
+            . '</div>'
+            . '<div class="modal-footer bg-light">'
+            . '<button type="button" class="btn btn-secondary" onclick="return showSubaccountModal();">'
+            . '<i class="fa-solid fa-arrow-left fa-fw"></i> ' . Tools::trans('back') . '</button>'
+            . '<button type="button" class="btn btn-success btn-spin-action" onclick="return createSubaccountFromModal();">'
+            . '<i class="fa-solid fa-save fa-fw"></i> ' . Tools::trans('save') . '</button>'
+            . '</div>'
+            . '</div>'
+            . '</div>'
+            . '</div>';
+    }
+
     protected static function modalSubaccount(Asiento $model): string
     {
+        $footer = '';
+        $newSubaccountModal = '';
+        if (static::canCreateSubaccount($model)) {
+            $footer = '<div class="modal-footer bg-light justify-content-start">'
+                . '<button type="button" class="btn btn-success" onclick="return showNewSubaccountModal();">'
+                . '<i class="fa-solid fa-plus fa-fw"></i> ' . Tools::trans('new')
+                . '</button>'
+                . '</div>';
+            $newSubaccountModal = static::modalNewSubaccount();
+        }
+
         return '<div class="modal" id="findSubaccountModal" tabindex="-1" aria-hidden="true">'
             . '<div class="modal-dialog modal-xl">'
             . '<div class="modal-content">'
@@ -129,7 +249,7 @@ class AccountingModalHTML
             . '<div class="col-sm">'
             . '<div class="input-group">'
             . '<input type="text" name="fp_query" class="form-control" id="findSubaccountInput" placeholder="' . Tools::trans('search')
-            . '" onkeyup="return findSubaccountSearch(\'find-subaccount\', \'0\', this);"/>'
+            . '" oninput="return findSubaccountSearch(\'find-subaccount\', \'0\', this);"/>'
             . '<button class="btn btn-secondary" type="button" onclick="return accEntryFormAction(\'find-subaccount\', \'0\');"'
             . ' data-loading-text="<span class=\'spinner-border spinner-border-sm\' role=\'status\' aria-hidden=\'true\'></span>"><i class="fa-solid fa-search"></i></button>'
             . '</div>'
@@ -138,9 +258,11 @@ class AccountingModalHTML
             . '</div>'
             . '</div>'
             . '<div class="table-responsive" id="findSubaccountList">' . static::renderSubaccountList($model) . '</div>'
+            . $footer
             . '</div>'
             . '</div>'
-            . '</div>';
+            . '</div>'
+            . $newSubaccountModal;
     }
 
     protected static function orden(): string

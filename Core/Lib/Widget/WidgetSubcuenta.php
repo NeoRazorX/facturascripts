@@ -293,7 +293,7 @@ class WidgetSubcuenta extends WidgetText
         return '<div class="input-group mb-2">'
             . '<input type="text" id="modal_' . $this->id . '_q" class="form-control" placeholder="'
             . Tools::trans('search') . '" oninput="widgetSubaccountSearchKp(\'' . $this->id . '\', event);" '
-            . 'onkeydown="if(event.key===\'Enter\'){event.preventDefault();widgetSubaccountSearch(\'' . $this->id . '\');}" autofocus>'
+            . 'onkeydown="widgetSubaccountKeyDown(\'' . $this->id . '\', event);" autofocus>'
             . '<button type="button" class="btn btn-primary" onclick="widgetSubaccountSearch(\'' . $this->id . '\');">'
             . '<i class="fa-solid fa-search"></i>'
             . '</button>'

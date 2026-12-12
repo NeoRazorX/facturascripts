@@ -460,8 +460,9 @@ class Wizard extends Controller
         foreach ($secuencia->all($where) as $sec) {
             $found = true;
             $sec->inicio = $startNumber;
+            $sec->longnumero = 1;
             $sec->numero = $startNumber;
-            $sec->patron = 'F{EJE}{SERIE}{NUM}';
+            $sec->patron = 'F{EJE}{SERIE}{0NUM}';
             $sec->save();
         }
         if ($found) {
@@ -473,8 +474,9 @@ class Wizard extends Controller
         $secuencia->codserie = 'A';
         $secuencia->idempresa = $this->empresa->idempresa;
         $secuencia->inicio = $startNumber;
+        $secuencia->longnumero = 1;
         $secuencia->numero = $startNumber;
-        $secuencia->patron = 'F{EJE}{SERIE}{NUM}';
+        $secuencia->patron = 'F{EJE}{SERIE}{0NUM}';
         $secuencia->tipodoc = 'FacturaCliente';
         $secuencia->usarhuecos = true;
         $secuencia->save();

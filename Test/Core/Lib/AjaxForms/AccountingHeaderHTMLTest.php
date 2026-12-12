@@ -27,7 +27,7 @@ use ReflectionClass;
 use ReflectionProperty;
 
 /**
- * @covers AccountingHeaderHTML
+ * @covers \FacturaScripts\Core\Lib\AjaxForms\AccountingHeaderHTML
  */
 final class AccountingHeaderHTMLTest extends TestCase
 {

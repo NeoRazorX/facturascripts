@@ -194,12 +194,12 @@ abstract class PurchasesController extends PanelController
             $variante = new Variante($row);
             $attributes = $variante->description(true);
             $description = Tools::fixHtml(empty($attributes) ? $row['descripcion'] : $row['descripcion'] . "\n" . $attributes);
-            $list[$key] = [
-                'key' => $key,
-                'value' => $row['refproveedor'] === $row['referencia'] ?
-                    $description :
-                    Tools::fixHtml($row['refproveedor']) . ' | ' . $description
-            ];
+            $list[$key] = ['key' => $key, 'value' => $description];
+
+            // la referencia del proveedor va aparte, para mostrarla junto a la del producto
+            if ($row['refproveedor'] !== $row['referencia']) {
+                $list[$key]['refproveedor'] = Tools::fixHtml($row['refproveedor']);
+            }
         }
 
         return $list;
@@ -221,6 +221,8 @@ abstract class PurchasesController extends PanelController
         $route = Tools::config('route');
         AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
         AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetAutocomplete.js');
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/ModalListSearch.js');
 
         // avisa si el numproveedor ya lo usa otro documento del mismo proveedor
         AssetManager::addCss($route . '/Dinamic/Assets/CSS/TooltipWarning.css');
@@ -361,6 +363,9 @@ abstract class PurchasesController extends PanelController
 
             case 'find-supplier':
                 return $this->findSupplierAction();
+
+            case 'find-supplier-list':
+                return $this->findSupplierListAction();
 
             case 'find-city':
                 return $this->findCityAction();
@@ -677,6 +682,17 @@ abstract class PurchasesController extends PanelController
             $list[$item->code] = $item->code . ' | ' . Tools::fixHtml($item->description);
         }
         $this->response->json($list);
+        return false;
+    }
+
+    /**
+     * Devuelve las filas del modal de proveedores que coinciden con la búsqueda.
+     */
+    protected function findSupplierListAction(): bool
+    {
+        $this->setTemplate(false);
+        $query = (string)$this->request->queryOrInput('query', '');
+        $this->response->json(['html' => PurchasesModalHTML::renderSupplierList($query)]);
         return false;
     }
 

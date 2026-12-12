@@ -624,7 +624,7 @@ trait CommonSalesPurchases
         }
 
         // en rojo solo si además está vencida; si todavía está en plazo, en neutro
-        $overdue = property_exists($model, 'vencida') && $model->vencida;
+        $overdue = $model->hasColumn('vencida') && $model->vencida;
         $btnClass = $overdue ? 'btn-outline-danger' : 'btn-outline-secondary';
         $btnIcon = $overdue ? 'fa-calendar-xmark' : 'fa-money-bill-wave';
         $btnLabel = $overdue ? Tools::trans('overdue') : Tools::trans('unpaid');

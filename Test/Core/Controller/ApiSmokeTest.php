@@ -19,13 +19,16 @@
 
 namespace FacturaScripts\Test\Core\Controller;
 
+use FacturaScripts\Core\Base\DataBase;
 use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Http;
 use FacturaScripts\Core\Internal\RateLimiter;
 use FacturaScripts\Core\Model\ApiKey;
+use FacturaScripts\Core\Model\LogMessage;
 use FacturaScripts\Core\Response;
 use FacturaScripts\Core\Template\ApiController;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\Where;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use PHPUnit\Framework\TestCase;
 
@@ -155,11 +158,51 @@ final class ApiSmokeTest extends TestCase
             $this->assertArrayHasKey('resources', $data);
             $this->assertContains('divisas', $data['resources']);
 
+            // los recursos con controlador propio se siguen anunciando
+            $this->assertContains('attachedfiles', $data['resources']);
+            $this->assertContains('productoimagenes', $data['resources']);
+
+            // la versión debe ser exactamente 3: las variantes numéricas no encajan con las rutas
+            // de los controladores propios y llegarían al controlador genérico
+            foreach (['03', '3.0', '+3', '3e0', '3%20'] as $version) {
+                foreach (['', '/productoimagenes', '/attachedfiles'] as $resource) {
+                    $badUrl = 'http://127.0.0.1:' . $port . '/api/' . $version . $resource;
+                    $badRequest = Http::get($badUrl)->setToken($apiKey->apikey)->setTimeout(2);
+                    $this->assertSame(Response::HTTP_BAD_REQUEST, $badRequest->status(), $badUrl);
+                }
+            }
+
             // las claves con acceso completo también registran la última actividad, la IP y el user agent
             $this->assertTrue($apiKey->load($apiKey->id), 'can-not-reload-api-key');
             $this->assertNotEmpty($apiKey->lastactivity, 'api-key-lastactivity-not-saved');
             $this->assertSame('127.0.0.1', $apiKey->lastip, 'api-key-lastip-not-saved');
             $this->assertStringStartsWith('FacturaScripts ', $apiKey->lastuseragent, 'api-key-user-agent-not-saved');
+
+            // los mensajes del canal api identifican la API key que hizo la petición
+            $missingUri = '/api/3/divisas/' . Tools::randomString(8);
+            $missingRequest = Http::get('http://127.0.0.1:' . $port . $missingUri)
+                ->setToken($apiKey->apikey)
+                ->setTimeout(2);
+            $this->assertSame(Response::HTTP_NOT_FOUND, $missingRequest->status(), $missingRequest->body());
+            $logWhere = [
+                Where::eq('channel', 'api'),
+                Where::eq('uri', $missingUri)
+            ];
+            // el log se guarda después de enviar la respuesta, así que puede tardar un instante.
+            // En MySQL cerramos la lectura consistente para ver las filas que guarda el servidor
+            $db = new DataBase();
+            $logMessage = new LogMessage();
+            for ($attempt = 0; $attempt < 30; $attempt++) {
+                $db->commit();
+                if ($logMessage->loadWhere($logWhere)) {
+                    break;
+                }
+
+                usleep(100000);
+            }
+            $this->assertTrue($logMessage->exists(), 'api-error-not-logged');
+            $this->assertSame((string)$apiKey->id, $logMessage->context()[ApiController::LOG_CONTEXT_KEY] ?? null);
+            $this->assertTrue($logMessage->delete(), 'can-not-delete-log-message');
 
             $this->assertUnauthorized($url, 'invalid-' . $apiKey->apikey);
             $this->assertUnauthorized($url, null);
