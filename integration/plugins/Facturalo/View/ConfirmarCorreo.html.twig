@@ -1,0 +1,38 @@
+{% extends "Master/MicroTemplate.html.twig" %}
+
+{% block fullBody %}
+    <body class="fl-login">
+    <main>
+        <div class="w-100" style="max-width:26rem">
+            <div class="fl-card">
+                <a href="{{ asset('login') }}"><img class="fl-logo" src="{{ asset('Dinamic/Assets/Images/horizontal-logo.png') }}" alt="Facturizate"/></a>
+                {% if fsc.step == 'confirm' %}
+                    <form action="{{ asset('ConfirmarCorreo') }}" method="post">
+                        <input type="hidden" name="t" value="{{ fsc.token }}">
+                        <h1>Confirma tu correo nuevo</h1>
+                        <p class="fl-sub">Al confirmar, este correo será el que uses para entrar en Facturizate.</p>
+                        <button type="submit" class="btn btn-lg btn-primary w-100">Confirmar correo</button>
+                    </form>
+                {% elseif fsc.step == 'ok' %}
+                    <h1>Correo cambiado</h1>
+                    <p class="fl-sub">Ya puedes entrar con tu correo nuevo.</p>
+                {% elseif fsc.step == 'ocupado' %}
+                    <h1>Correo no disponible</h1>
+                    <p class="fl-sub">Ese correo ya lo usa otro usuario.</p>
+                {% elseif fsc.step == 'rechazado' %}
+                    <h1>No se pudo cambiar</h1>
+                    <p class="fl-sub">Tu cuenta no admite este cambio desde aquí. Contacta con tu asesor.</p>
+                {% elseif fsc.step == 'reintentar' %}
+                    <h1>Inténtalo de nuevo</h1>
+                    <p class="fl-sub">No hemos podido completar el cambio. Vuelve a pulsar el enlace del correo en unos minutos; no se ha perdido tu acceso.</p>
+                {% else %}
+                    <h1>Enlace no válido</h1>
+                    <p class="fl-sub">Este enlace ha caducado o ya se ha usado. Pide el cambio de nuevo desde «Mi acceso».</p>
+                {% endif %}
+                <p class="mt-3 mb-0 text-center"><a href="{{ asset('login') }}">Ir a entrar</a></p>
+            </div>
+        </div>
+    </main>
+    <footer>Facturizate · RED TELECOM CONECTA, S.L.</footer>
+    </body>
+{% endblock %}

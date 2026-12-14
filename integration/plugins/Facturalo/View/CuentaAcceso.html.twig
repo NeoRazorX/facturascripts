@@ -1,0 +1,41 @@
+{% extends "Master/MenuTemplate.html.twig" %}
+
+{% block body %}
+    <div class="container py-4" style="max-width:40rem">
+        <h1 class="h4">Mi acceso</h1>
+        <form method="post" action="{{ asset('CuentaAcceso') }}" class="mb-5" autocomplete="off">
+            {{ formToken() }}
+            <input type="hidden" name="action" value="correo">
+            <h2 class="h5">Cambiar el correo de acceso</h2>
+            <p class="text-muted">Correo actual: <strong>{{ fsc.user.email }}</strong>. Te enviaremos un enlace al correo nuevo para confirmarlo; hasta entonces no cambia nada.</p>
+            <div class="mb-3">
+                <label for="nuevo" class="form-label">Correo nuevo</label>
+                <input type="email" id="nuevo" name="nuevo" class="form-control" maxlength="100" required autocomplete="email">
+            </div>
+            <div class="mb-3">
+                <label for="actual-c" class="form-label">Tu contraseña actual</label>
+                <input type="password" id="actual-c" name="actual" class="form-control" maxlength="50" required autocomplete="current-password">
+            </div>
+            <button type="submit" class="btn btn-primary">Enviar enlace de confirmación</button>
+        </form>
+        <form method="post" action="{{ asset('CuentaAcceso') }}">
+            {{ formToken() }}
+            <input type="hidden" name="action" value="clave">
+            <h2 class="h5">Cambiar la contraseña</h2>
+            <div class="mb-3">
+                <label for="actual-p" class="form-label">Contraseña actual</label>
+                <input type="password" id="actual-p" name="actual" class="form-control" maxlength="50" required autocomplete="current-password">
+            </div>
+            <div class="mb-3">
+                <label for="nueva" class="form-label">Contraseña nueva</label>
+                <input type="password" id="nueva" name="nueva" class="form-control" maxlength="50" required autocomplete="new-password">
+                <div class="form-text">Mínimo 8 caracteres, con letras y números.</div>
+            </div>
+            <div class="mb-3">
+                <label for="nueva2" class="form-label">Repite la contraseña nueva</label>
+                <input type="password" id="nueva2" name="nueva2" class="form-control" maxlength="50" required autocomplete="new-password">
+            </div>
+            <button type="submit" class="btn btn-primary">Cambiar contraseña</button>
+        </form>
+    </div>
+{% endblock %}
