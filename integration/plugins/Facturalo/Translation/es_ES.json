@@ -22,5 +22,8 @@
   "telemetry-data-to-send": "Las instalaciones registradas notifican periódicamente la versión de Facturizate, PHP, país, idioma y listado de plugins.",
   "updates-available-p": "Hay actualizaciones disponibles de Facturizate. Por favor, haz clic en el actualizador y descarga la nueva versión. Las actualizaciones corrigen fallos y añaden nuevas funciones.",
   "fecha-factura-futura": "No se puede emitir una factura con fecha posterior a hoy (%fecha%). Corrige la fecha para no alterar la numeración y la secuencia de las facturas.",
-  "serie-type-help": "En blanco = serie normal (ordinaria). Elige Simplificada o Rectificativa solo si la necesitas."
+  "serie-type-help": "En blanco = serie normal (ordinaria). Elige Simplificada o Rectificativa solo si la necesitas.",
+  "facturalo-email-usuario-repetido": "El correo %email% ya lo usa otro usuario. Cada usuario necesita un correo distinto para poder entrar con él.",
+  "facturalo-limite-usuarios": "Tu plan permite %limit% usuarios y ya los has alcanzado. Para añadir más, contrata un usuario adicional: %url%",
+  "facturalo-login-email-repetido": "Ese correo lo usan varios usuarios y no se puede elegir cuál. Entra con tu nombre de usuario o pide que corrijan el correo duplicado."
 }

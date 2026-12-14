@@ -22,5 +22,8 @@
   "telemetry-data-to-send": "Registered installations periodically notify the version of Facturizate, PHP, country, language and list of plugins.",
   "updates-available-p": "There are updates available for Facturizate. Please click on the updater and download the new version. Updates fix bugs and add new features.",
   "fecha-factura-futura": "An invoice cannot be issued with a date later than today (%fecha%). Fix the date so the invoice numbering and sequence are not altered.",
-  "serie-type-help": "Blank = standard (ordinary) series. Choose Simplified or Rectifying only if you need it."
+  "serie-type-help": "Blank = standard (ordinary) series. Choose Simplified or Rectifying only if you need it.",
+  "facturalo-email-usuario-repetido": "The email %email% is already used by another user. Each user needs a different email to log in with it.",
+  "facturalo-limite-usuarios": "Your plan allows %limit% users and you have reached it. To add more, get an additional user: %url%",
+  "facturalo-login-email-repetido": "Several users share that email, so it is not possible to choose one. Log in with your username or ask for the duplicate email to be fixed."
 }
