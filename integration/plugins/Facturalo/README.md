@@ -28,7 +28,7 @@
 | Líneas: referencia-descripción, cantidad, precio, dto, dto2, neto, IVA, R.E., IRPF | Igual; dto, dto2, R.E. e IRPF solo si alguna línea los usa; respeta mostrar_precio/mostrar_cantidad |
 | Desglose por impuesto (IVA, recargo, IRPF) | Filas de totales por tipo (IVA con base, recargo, retención) |
 | Subtotal, dto global 1 y 2, neto, IVA, RE, IRPF, suplidos, total, divisa | Subtotal, descuento global, base, filas por tipo, suplidos, TOTAL con divisa |
-| Recibos (nº, forma de pago/IBAN, importe, vencimiento, pagado) | Tabla «Vencimientos» con estado Pagado/Pendiente; forma de pago/IBAN también junto a los totales |
+| Recibos (nº, forma de pago/IBAN, importe, vencimiento, pagado) | Tabla «Vencimientos» con estado Pagado/Pendiente; la forma de pago/IBAN solo se repite junto a los totales si la factura no tiene recibos |
 | Observaciones, excepciones de IVA, texto del formato | Observaciones y bloque de textos al final |
 | Dirección de envío | Misma función del núcleo |
 | QR/título/leyenda VERI*FACTU (pipes) | Mismos pipes; el QR reserva el 23 % derecho |
