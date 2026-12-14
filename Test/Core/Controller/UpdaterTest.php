@@ -29,6 +29,7 @@ use FacturaScripts\Core\Tools;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use ReflectionProperty;
+use ZipArchive;
 
 final class UpdaterTest extends TestCase
 {
@@ -125,6 +126,47 @@ final class UpdaterTest extends TestCase
         $this->assertSame([], $method->invoke(null, $plugin));
     }
 
+    public function testDownloadedPluginUpdateWarnsMissingDependencies(): void
+    {
+        $this->setForjaPluginList([]);
+        Forja::$builds = [[
+            'project' => 999999,
+            'idplugin' => 999999,
+            'name' => 'UpdaterTestPlugin',
+            'obsolete' => false,
+            'replacement' => '',
+            'builds' => [$this->build(2.0, null)],
+        ]];
+
+        $plugin = new Plugin(['name' => 'UpdaterTestPlugin']);
+        $plugin->version = 1.0;
+        $method = new ReflectionMethod(Updater::class, 'getUpdateItemsPlugin');
+
+        // sin descargar la actualización no hay avisos
+        $zipPath = Tools::folder('update-999999.zip');
+        $this->assertFileDoesNotExist($zipPath);
+        $item = $method->invoke(null, $plugin);
+        $this->assertFalse($item['downloaded']);
+        $this->assertSame([], $item['warnings']);
+
+        try {
+            // descargada una versión que requiere un plugin y una extensión que no tenemos, se avisa de ambos
+            $this->buildUpdateZip($zipPath, "require = 'UpdaterMissingPlugin'\nrequire_php = 'yolo'\n");
+            $item = $method->invoke(null, $plugin);
+            $this->assertTrue($item['downloaded']);
+            $this->assertSame([
+                Tools::trans('plugin-needed', ['%pluginName%' => 'UpdaterMissingPlugin']),
+                Tools::trans('php-extension-needed', ['%extension%' => 'yolo']),
+            ], $item['warnings']);
+
+            // si la versión descargada no requiere nada que falte, no hay avisos
+            $this->buildUpdateZip($zipPath, "require_php = 'json'\n");
+            $this->assertSame([], $method->invoke(null, $plugin)['warnings']);
+        } finally {
+            unlink($zipPath);
+        }
+    }
+
     public function testUpdateRootFilesSeparatesRestoreFileTime(): void
     {
         $origin = Tools::folder('MyFiles', 'Tmp', 'UpdaterTest', 'origin');
@@ -165,6 +207,17 @@ final class UpdaterTest extends TestCase
             'maxcore' => null,
             'min_php' => $minPhp,
         ];
+    }
+
+    private function buildUpdateZip(string $zipPath, string $extraIni): void
+    {
+        $zip = new ZipArchive();
+        $zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $zip->addFromString(
+            'UpdaterTestPlugin/facturascripts.ini',
+            "name = 'UpdaterTestPlugin'\nversion = 2\nmin_version = 2025\n" . $extraIni
+        );
+        $zip->close();
     }
 
     private function canPostUpdate(array $query, bool $withToken = false): bool
