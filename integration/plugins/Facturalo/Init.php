@@ -31,6 +31,8 @@ final class Init extends InitClass
         $this->loadExtension(new Extension\Controller\ListEmpresa());
         // «Nueva cuenta» desde el desplegable de cuenta bancaria de Formas de pago
         $this->loadExtension(new Extension\Controller\EditFormaPago());
+        // pestaña «Persona de contacto» en la ficha de cliente (modelo Contacto del nucleo)
+        $this->loadExtension(new Extension\Controller\EditCliente());
         // la API (activarla y sus claves) solo la ve el staff de plataforma
         $this->loadExtension(new Extension\Controller\EditSettings());
         // identidad visual (se carga tras el CSS del nucleo)
