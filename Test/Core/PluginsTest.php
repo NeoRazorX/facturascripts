@@ -271,6 +271,39 @@ final class PluginsTest extends TestCase
         $this->assertNull(Plugins::get('TestPlugin2'));
     }
 
+    public function testUpdateEnabledPluginWithNewRequire(): void
+    {
+        // añadimos y activamos el plugin
+        $this->assertTrue(Plugins::add(__DIR__ . '/../__files/TestPlugin2.zip'));
+        $this->assertTrue(Plugins::enable('TestPlugin2'));
+        Plugins::init();
+
+        // actualizamos a una versión que necesita un plugin que no tenemos
+        $zipPath = $this->buildPluginZip('TestPlugin2', 'TestPlugin2', 'MissingPlugin');
+        $this->assertTrue(Plugins::add($zipPath));
+        unlink($zipPath);
+
+        // comprobamos que se ha instalado la nueva versión
+        $iniPath = Plugins::folder() . '/TestPlugin2/facturascripts.ini';
+        $this->assertStringContainsString('MissingPlugin', file_get_contents($iniPath));
+
+        // comprobamos que se ha desactivado y que se ha avisado del plugin que falta
+        $plugin = Plugins::get('TestPlugin2');
+        $this->assertTrue($plugin->installed);
+        $this->assertFalse($plugin->enabled);
+        $this->assertFalse($plugin->post_enable);
+        $this->assertFalse(Plugins::isEnabled('TestPlugin2'));
+        $warnings = array_column(MiniLog::read('', ['warning']), 'message');
+        $this->assertContains(Tools::trans('plugin-needed', ['%pluginName%' => 'MissingPlugin']), $warnings);
+
+        // no se puede volver a activar mientras falte la dependencia
+        $this->assertFalse(Plugins::enable('TestPlugin2'));
+
+        // eliminamos el plugin
+        $this->assertTrue(Plugins::remove('TestPlugin2'));
+        $this->assertNull(Plugins::get('TestPlugin2'));
+    }
+
     public function testPlugin3(): void
     {
         // obtenemos la lista de plugin
@@ -549,7 +582,7 @@ final class PluginsTest extends TestCase
         $this->logErrors();
     }
 
-    private function buildPluginZip(string $folder, string $name): string
+    private function buildPluginZip(string $folder, string $name, string $require = ''): string
     {
         $zipPath = tempnam(sys_get_temp_dir(), 'fs_plugin_');
 
@@ -558,6 +591,7 @@ final class PluginsTest extends TestCase
         $zip->addFromString(
             $folder . '/facturascripts.ini',
             'name = "' . $name . '"' . "\ndescription = poc\nversion = 1\nmin_version = 2025\n"
+            . ($require ? 'require = "' . $require . '"' . "\n" : '')
         );
         $zip->addFromString($folder . '/proof.txt', 'TRAVERSAL_OK');
         $zip->close();

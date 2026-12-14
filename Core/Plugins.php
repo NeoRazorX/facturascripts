@@ -93,10 +93,34 @@ final class Plugins
             self::load();
             $plugin->installed = true;
             self::$plugins[] = $plugin;
+        } else {
+            // ya estaba en la lista: recargamos sus datos, que pueden haber cambiado con la nueva versión
+            foreach (self::$plugins as $key => $value) {
+                if ($value->name === $plugin->name) {
+                    self::$plugins[$key] = new Plugin([
+                        'enabled' => $value->enabled,
+                        'name' => $value->name,
+                        'order' => $value->order,
+                        'post_disable' => $value->post_disable,
+                        'post_enable' => $value->post_enable
+                    ]);
+                    break;
+                }
+            }
         }
 
         // el nombre y la versión que se instalan, para el mensaje del log
         $installed = $plugin->name . ' ' . $plugin->version;
+
+        // si el plugin estaba activado y la nueva versión necesita plugins o extensiones
+        // que no tenemos, lo desactivamos avisando, en lugar de desplegarlo sin sus dependencias
+        if ($plugin->enabled && false === $plugin->dependenciesOk(self::enabled(), true)) {
+            self::disable($plugin->name, false);
+
+            Tools::log()->notice('plugin-installed', ['%pluginName%' => $installed]);
+            Tools::log('core')->notice('plugin-installed', ['%pluginName%' => $installed]);
+            return true;
+        }
 
         // si el plugin estaba activado, marcamos el post_enable
         $plugin = self::get($plugin->name);
