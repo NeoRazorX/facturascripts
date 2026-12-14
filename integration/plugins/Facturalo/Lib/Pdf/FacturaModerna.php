@@ -163,13 +163,7 @@ final class FacturaModerna
         $pdf->addText($r - 12 - $pdf->getTextWidth(14, $t), $yt - 24, 14, $t);
         $yt -= 36;
 
-        // pago a la izquierda: solo si no hay recibos (la forma de pago ya sale en VENCIMIENTOS)
-        $yp = $y;
-        if ('' !== ($d['pago'] ?? '') && empty($d['recibos']['filas'])) {
-            $yp = self::texto($pdf, $l, $x0 - $l - 25, $yp, 8.5, '<b>FORMA DE PAGO</b>', $c);
-            $yp = self::texto($pdf, $l, $x0 - $l - 25, $yp - 3, 10, $d['pago'], self::TINTA);
-        }
-        $y = min($yt, $yp) - 28;
+        $y = $yt - 28;
 
         // recibos / vencimientos (varios, pagado o pendiente)
         if (!empty($d['recibos']['filas'])) {
