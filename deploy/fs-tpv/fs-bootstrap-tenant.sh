@@ -33,6 +33,7 @@ fi
 for PL in TelecoBridge Facturalo ${FS_EXTRA_PLUGINS:-}; do T=$(c "$B/AdminPlugins" | tok); c -o /dev/null --data-urlencode "multireqtoken=$T" -d "action=enable&plugin=$PL" "$B/AdminPlugins"; done
 mysql -uroot "$DB" <<SQL
 UPDATE settings SET properties = JSON_SET(properties, '\$.enable_api', true, '\$.codpago', 'CONT') WHERE name = 'default';
+UPDATE almacenes SET nombre = 'ALMACEN PRINCIPAL' WHERE codalmacen = JSON_UNQUOTE(JSON_EXTRACT((SELECT properties FROM settings WHERE name = 'default'), '\$.codalmacen'));
 DELETE FROM api_keys WHERE description = 'teleco-bridge';
 INSERT INTO api_keys (apikey, creationdate, description, enabled, fullaccess, nick) VALUES ('$FS_API_KEY', CURDATE(), 'teleco-bridge', 1, 0, '$FS_ADMIN');
 SET @id = LAST_INSERT_ID();
