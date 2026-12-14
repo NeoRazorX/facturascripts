@@ -448,8 +448,15 @@ final class Plugins
         // repasamos todos los plugins activos para asegurarnos de que cumplen las dependencias
         while (true) {
             foreach (self::$plugins as $key => $plugin) {
-                if ($plugin->enabled && false === $plugin->dependenciesOk(self::enabled())) {
+                if ($plugin->enabled && false === $plugin->dependenciesOk(self::enabled(), true)) {
                     self::$plugins[$key]->enabled = false;
+
+                    // avisamos del motivo y de que el plugin se ha desactivado
+                    if (false === $plugin->compatible) {
+                        Tools::log()->warning($plugin->compatibilityDescription());
+                    }
+                    Tools::log()->notice('plugin-disabled', ['%pluginName%' => $plugin->name]);
+                    Tools::log('core')->notice('plugin-disabled', ['%pluginName%' => $plugin->name]);
                     continue 2;
                 }
             }

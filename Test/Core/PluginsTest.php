@@ -347,6 +347,12 @@ final class PluginsTest extends TestCase
         // comprobamos que se ha desactivado el plugin TestPlugin3
         $this->assertFalse(Plugins::isEnabled('TestPlugin3'));
 
+        // comprobamos que se ha avisado del motivo y de la desactivación en cascada
+        $warnings = array_column(MiniLog::read('', ['warning']), 'message');
+        $this->assertContains(Tools::trans('plugin-needed', ['%pluginName%' => 'TestPlugin2']), $warnings);
+        $notices = array_column(MiniLog::read('', ['notice']), 'message');
+        $this->assertContains(Tools::trans('plugin-disabled', ['%pluginName%' => 'TestPlugin3']), $notices);
+
         // eliminamos los dos plugins
         $this->assertTrue(Plugins::remove('TestPlugin2'));
         $this->assertTrue(Plugins::remove('TestPlugin3'));
