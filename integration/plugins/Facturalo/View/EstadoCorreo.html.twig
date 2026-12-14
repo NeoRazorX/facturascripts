@@ -1,0 +1,51 @@
+{% extends "Master/MenuTemplate.html.twig" %}
+
+{% block body %}
+    <div class="container py-4" style="max-width:48rem">
+        <h1 class="h4">Estado del correo</h1>
+        {% if fsc.resumen is not empty %}
+            {% set r = fsc.resumen %}
+            {% set color = r.nivel == 'verde' ? 'success' : (r.nivel == 'ambar' ? 'warning' : 'danger') %}
+            <div class="alert alert-{{ color }}">
+                <strong>{{ r.nivel == 'verde' ? 'Configuración correcta' : (r.nivel == 'ambar' ? 'Mejorable' : 'Problema de configuración') }}</strong>
+                <ul class="mb-0 mt-2">
+                    {% for a in r.avisos %}<li>{{ a }}</li>{% endfor %}
+                    {% if r.avisos is empty %}<li>Sin avisos. Usa «Probar conexión» para comprobar el SMTP de verdad.</li>{% endif %}
+                </ul>
+            </div>
+            <table class="table table-sm">
+                <tr><th>Método de envío</th><td>{{ r.mailer == 'smtp' ? 'SMTP' : 'mail() local' }}</td></tr>
+                <tr><th>Servidor y puerto</th><td>{{ r.host ?: '—' }}{{ r.port ? ':' ~ r.port : '' }} {{ r.enc ? '(' ~ r.enc ~ ')' : '' }}</td></tr>
+                <tr><th>Usuario SMTP</th><td>{{ r.usuario ?: '—' }}</td></tr>
+                <tr><th>Remitente</th><td>{{ r.remitente ?: '—' }}</td></tr>
+            </table>
+            {% if fsc.resultado is not null %}
+                <div class="alert alert-{{ fsc.resultado.ok ? 'success' : 'danger' }}">{{ fsc.resultado.mensaje }}</div>
+            {% endif %}
+            <div class="d-flex flex-wrap gap-2 mb-4">
+                <form method="post" action="{{ asset('EstadoCorreo') }}">{{ formToken() }}<input type="hidden" name="action" value="conexion"><button class="btn btn-primary">Probar conexión SMTP</button></form>
+                <form method="post" action="{{ asset('EstadoCorreo') }}">{{ formToken() }}<input type="hidden" name="action" value="dominio"><button class="btn btn-outline-primary">Comprobar dominio (SPF/DKIM/DMARC)</button></form>
+            </div>
+            <form method="post" action="{{ asset('EstadoCorreo') }}" class="mb-4">
+                {{ formToken() }}<input type="hidden" name="action" value="prueba">
+                <label for="destino" class="form-label">Enviar correo de prueba a</label>
+                <div class="input-group">
+                    <input type="email" id="destino" name="destino" class="form-control" value="{{ fsc.user.email }}" required>
+                    <button class="btn btn-primary">Enviar prueba</button>
+                </div>
+                <div class="form-text">Que el servidor lo acepte no garantiza la bandeja de entrada: revisa también spam.</div>
+            </form>
+            {% if fsc.dominio is not empty %}
+                <h2 class="h5">Dominio del remitente</h2>
+                <ul class="list-group mb-3">
+                    {% for nombre, d in fsc.dominio %}
+                        <li class="list-group-item"><strong>{{ nombre }}</strong>
+                            <span class="badge bg-{{ d.ok is same as(true) ? 'success' : (d.ok is same as(false) ? 'danger' : 'secondary') }}">{{ d.ok is same as(true) ? 'OK' : (d.ok is same as(false) ? 'Falta' : 'Sin confirmar') }}</span>
+                            <div class="small text-muted">{{ d.texto }}</div>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
+        {% endif %}
+    </div>
+{% endblock %}
