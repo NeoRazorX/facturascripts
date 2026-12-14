@@ -25,6 +25,7 @@ use FacturaScripts\Core\Plugins;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 use ZipArchive;
 
 final class PluginsTest extends TestCase
@@ -503,6 +504,68 @@ final class PluginsTest extends TestCase
         $this->assertTrue(Plugins::remove('TestPlugin4'));
     }
 
+    public function testReorder(): void
+    {
+        // añadimos dos plugins
+        foreach (['OrderA', 'OrderB'] as $name) {
+            $zipPath = $this->buildPluginZip($name, $name);
+            $this->assertTrue(Plugins::add($zipPath));
+            unlink($zipPath);
+        }
+
+        // los activamos, y reactivamos el primero: el orden se numera desde 1 y sin huecos
+        $this->assertTrue(Plugins::enable('OrderA'));
+        $this->assertTrue(Plugins::enable('OrderB'));
+        $this->assertTrue(Plugins::disable('OrderA'));
+        $this->assertSame(1, Plugins::get('OrderB')->order);
+        $this->assertTrue(Plugins::enable('OrderA'));
+        $this->assertSame(2, Plugins::get('OrderA')->order);
+        $this->assertSame(['OrderB', 'OrderA'], Plugins::enabled());
+
+        // sin dependencias no hay nada que reordenar
+        $this->assertFalse(Plugins::reorder());
+        $this->assertSame(['OrderB', 'OrderA'], Plugins::enabled());
+
+        // modificamos a mano OrderB para que requiera OrderA, que está activado después
+        $iniPath = Plugins::folder() . '/OrderB/facturascripts.ini';
+        $this->assertNotFalse(file_put_contents($iniPath, 'require = "OrderA"' . PHP_EOL, FILE_APPEND));
+
+        // recargamos la lista, como en una nueva petición: el orden sigue igual
+        $property = new ReflectionProperty(Plugins::class, 'plugins');
+        $property->setValue(null, null);
+        $this->assertContains('OrderA', Plugins::get('OrderB')->require);
+        $this->assertSame(['OrderB', 'OrderA'], Plugins::enabled());
+
+        // al reordenar, OrderB queda después del plugin que requiere
+        $this->assertTrue(Plugins::reorder());
+        $this->assertSame(1, Plugins::get('OrderA')->order);
+        $this->assertSame(2, Plugins::get('OrderB')->order);
+        $this->assertSame(['OrderA', 'OrderB'], Plugins::enabled());
+
+        // comprobamos que se ha guardado
+        $this->assertSame(['OrderA' => 1, 'OrderB' => 2], $this->savedOrder());
+
+        // si ya está ordenado, no cambia nada
+        $this->assertFalse(Plugins::reorder());
+
+        // actualizamos los plugins para invertir la dependencia: se reordenan al guardar
+        $zipPath = $this->buildPluginZip('OrderB', 'OrderB');
+        $this->assertTrue(Plugins::add($zipPath));
+        unlink($zipPath);
+        $this->assertSame(['OrderA', 'OrderB'], Plugins::enabled());
+        $zipPath = $this->buildPluginZip('OrderA', 'OrderA', 'OrderB');
+        $this->assertTrue(Plugins::add($zipPath));
+        unlink($zipPath);
+        $this->assertSame(['OrderB', 'OrderA'], Plugins::enabled());
+        $this->assertSame(['OrderB' => 1, 'OrderA' => 2], $this->savedOrder());
+
+        // eliminamos los plugins
+        $this->assertTrue(Plugins::disable('OrderA'));
+        $this->assertTrue(Plugins::disable('OrderB'));
+        $this->assertTrue(Plugins::remove('OrderA'));
+        $this->assertTrue(Plugins::remove('OrderB'));
+    }
+
     public function testZipSlip(): void
     {
         // obtenemos la lista de plugins
@@ -603,5 +666,19 @@ final class PluginsTest extends TestCase
         $zip->close();
 
         return $zipPath;
+    }
+
+    private function savedOrder(): array
+    {
+        $order = [];
+        $saved = json_decode(file_get_contents(Tools::folder('MyFiles', Plugins::FILE_NAME)), true);
+        foreach ($saved as $item) {
+            if ($item['enabled']) {
+                $order[$item['name']] = $item['order'];
+            }
+        }
+
+        asort($order);
+        return $order;
     }
 }

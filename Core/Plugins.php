@@ -379,6 +379,21 @@ final class Plugins
         return true;
     }
 
+    /**
+     * Reordena los plugins activados: los numera desde 1, sin huecos, y coloca cada plugin
+     * después de los plugins que requiere. Devuelve true si ha cambiado el orden entre ellos,
+     * en cuyo caso hay que volver a desplegar para que se aplique.
+     */
+    public static function reorder(): bool
+    {
+        $current = self::enabled();
+
+        // al guardar se reordenan los plugins
+        self::save();
+
+        return self::enabled() !== $current;
+    }
+
     private static function loadFromFile(): void
     {
         $filePath = Tools::folder('MyFiles', self::FILE_NAME);
@@ -463,11 +478,48 @@ final class Plugins
             break;
         }
 
+        // reordenamos los plugins activos para que cada uno quede después de los que requiere
+        self::sortEnabled();
+
         // si la carpeta MyFiles no existe, la creamos
         Tools::folderCheckOrCreate(Tools::folder('MyFiles'));
 
         $json = json_encode(self::$plugins, JSON_PRETTY_PRINT);
         file_put_contents(Tools::folder('MyFiles', self::FILE_NAME), $json);
+    }
+
+    /**
+     * Numera los plugins activados desde 1, sin huecos, colocando cada plugin después de los que requiere.
+     */
+    private static function sortEnabled(): void
+    {
+        $current = self::enabled();
+
+        // colocamos primero los plugins cuyos requeridos ya están colocados, respetando el orden actual
+        $sorted = [];
+        $pending = $current;
+        while ($pending) {
+            $next = null;
+            foreach ($pending as $name) {
+                $required = array_intersect(self::get($name)->require, $current);
+                if (empty(array_diff($required, $sorted))) {
+                    $next = $name;
+                    break;
+                }
+            }
+
+            // si ninguno cumple es que hay una dependencia circular: seguimos con el primero
+            $next = $next ?? reset($pending);
+            $sorted[] = $next;
+            $pending = array_values(array_diff($pending, [$next]));
+        }
+
+        // asignamos el nuevo orden, empezando en 1
+        foreach (self::$plugins as $key => $plugin) {
+            $position = array_search($plugin->name, $sorted, true);
+            $order = false === $position ? 0 : $position + 1;
+            self::$plugins[$key]->order = $order;
+        }
     }
 
     private static function testZipFile(ZipArchive &$zipFile, string $zipPath, string $zipName): bool
