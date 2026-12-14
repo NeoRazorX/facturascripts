@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<table>
+    <column><name>tokenhash</name><type>character varying(64)</type><null>NO</null></column>
+    <column><name>nick</name><type>character varying(50)</type><null>NO</null></column>
+    <column><name>nuevo</name><type>character varying(100)</type><null>NO</null></column>
+    <column><name>expira</name><type>integer</type><null>NO</null></column>
+    <constraint><name>facturalo_cambio_correo_pkey</name><type>PRIMARY KEY (tokenhash)</type></constraint>
+</table>

@@ -1,0 +1,14 @@
+{% extends "Master/MenuBghTemplate.html.twig" %}
+
+{% block body %}
+    <div class="container pt-2 pb-3"><h1 class="h3 mb-0">Ayuda</h1></div>
+    <div class="container pb-4">
+        {% if fsc.disponible() %}
+            <div id="fl-ayuda-pagina" data-api="AyudaApi" class="fl-ayuda-pagina" aria-live="polite">
+                <noscript><p>Para ver el manual necesitas activar JavaScript. También puedes escribirnos a <a href="mailto:info@facturizate.com">info@facturizate.com</a>.</p></noscript>
+            </div>
+        {% else %}
+            <div class="alert alert-info" role="status">El manual no está disponible en este momento. Escríbenos a <a href="mailto:info@facturizate.com">info@facturizate.com</a> y te ayudamos.</div>
+        {% endif %}
+    </div>
+{% endblock %}

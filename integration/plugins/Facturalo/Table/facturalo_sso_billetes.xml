@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<table>
+    <column><name>jti</name><type>character varying(36)</type><null>NO</null></column>
+    <column><name>expira</name><type>integer</type><null>NO</null></column>
+    <constraint><name>facturalo_sso_billetes_pkey</name><type>PRIMARY KEY (jti)</type></constraint>
+</table>

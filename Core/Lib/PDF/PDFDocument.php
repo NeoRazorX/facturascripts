@@ -345,8 +345,8 @@ abstract class PDFDocument extends PDFCore
 
             // Calcular el ancho disponible con margen derecho (usar mismo layout que el header)
             $pageWidth = $this->pdf->ez['pageWidth'] - $this->pdf->ez['leftMargin'] - $this->pdf->ez['rightMargin'];
-            $rightBlockWidth = $pageWidth * 0.2; // 20% para el QR (igual que en header)
-            $leftBlockWidth = $pageWidth * 0.8;  // 80% espacio libre a la izquierda (igual que en header)
+            $rightBlockWidth = $pageWidth * 0.23; // 23% para el QR (igual que en header): el codigo mide 110 pt y debe caber dentro del margen
+            $leftBlockWidth = $pageWidth * 0.77; // 77% espacio libre a la izquierda (igual que en header)
 
             $this->renderQRimage($qrImage, $qrTitle, $qrSubtitle, $this->pdf->ez['leftMargin'], $this->pdf->y, $leftBlockWidth, $rightBlockWidth);
         }
@@ -487,8 +487,8 @@ abstract class PDFDocument extends PDFCore
 
         if ($hasQrImage) {
             // Si hay QR, usar layout de 80% / 20%
-            $leftBlockWidth = $pageWidth * 0.8;
-            $rightBlockWidth = $pageWidth * 0.2;
+            $leftBlockWidth = $pageWidth * 0.77;
+            $rightBlockWidth = $pageWidth * 0.23;   // el QR (110 pt) cabe entero dentro del margen derecho
         } else {
             // Si no hay QR, usar el 100% del ancho para la tabla
             $leftBlockWidth = $pageWidth;
@@ -759,197 +759,121 @@ abstract class PDFDocument extends PDFCore
         }
     }
 
+    /**
+     * Dibuja el bloque del QR (título, código y leyenda) en la columna derecha. Orden vertical SIEMPRE sin solapes:
+     * título (arriba) -> hueco -> QR -> hueco -> leyenda (abajo). El texto nunca se imprime sobre los módulos del código
+     * (un texto encima puede impedir su lectura) y el cursor del PDF queda por debajo de todo el bloque.
+     */
     protected function renderQRimage(?string $qrImage, ?string $qrTitle, ?string $qrSubtitle, float $startX, float $startY, float $leftBlockWidth, float $rightBlockWidth): void
     {
         if (empty($qrImage)) {
             return;
         }
 
-        // Definir espacio disponible para el QR
+        $qrSize = 110;   // 110 puntos = 3,9 cm (la AEAT pide entre 3 y 4 cm)
+        $gap = 6;        // hueco entre el código y su texto (con el margen blanco del propio PNG deja la zona de silencio)
+        $lineHeight = self::FONT_SIZE + 2;
+
         $availableWidth = $rightBlockWidth - 10;
+        $qrX = $startX + $leftBlockWidth + 10 + ($availableWidth - $qrSize) / 2; // centrado en la columna
+        $textX = $qrX + $qrSize / 2;
+        // ancho para el texto: el del QR, sin salirse nunca de la página
+        $textWidth = min(max($qrSize, $availableWidth), $this->pdf->ez['pageWidth'] - $this->pdf->ez['rightMargin'] - $qrX);
 
-        // Tamaño fijo de 110 puntos, mínimo para que tenga 3x3cm
-        $qrSize = 110;
+        $titleLines = $this->wrapQRtext($qrTitle, $textWidth);
+        $subtitleLines = $this->wrapQRtext($qrSubtitle, $textWidth);
 
-        // Calcular posición para centrar el QR horizontalmente en el espacio disponible
-        $qrX = $startX + $leftBlockWidth + 10 + ($availableWidth - $qrSize) / 2; // Centrar el QR
-        $qrY = $startY - 10; // Ajuste para alineación superior
+        $top = $startY - 10;
+        $titleHeight = empty($titleLines) ? 0 : count($titleLines) * $lineHeight + $gap;
+        $qrTop = $top - $titleHeight;          // el código empieza DEBAJO del título
+        $qrBottom = $qrTop - $qrSize;
 
-        // Detectar si $qrImage es una ruta de archivo o base64
-        if (str_starts_with($qrImage, 'data:image/')) {
-            // Es una imagen en base64 - crear archivo temporal
-            $base64Data = explode(',', $qrImage, 2)[1] ?? $qrImage;
-            $imageData = base64_decode($base64Data);
-
-            // Verificar si la decodificación fue exitosa
-            if ($imageData === false) {
-                return;
-            }
-
-            // Determinar el tipo de imagen desde el data URI
-            $mimeType = 'image/png'; // por defecto PNG
-            if (preg_match('/data:image\/([^;]+)/', $qrImage, $matches)) {
-                $mimeType = 'image/' . $matches[1];
-            }
-
-            // Crear archivo temporal
-            $extension = ($mimeType === 'image/png') ? '.png' : '.jpg';
-            $tempFile = tempnam(sys_get_temp_dir(), 'qr_') . $extension;
-            if (!file_put_contents($tempFile, $imageData)) {
-                return;
-            }
-
-            try {
-                // Usar la función nativa de Cezpdf para añadir la imagen con dimensiones cuadradas
-                if ($mimeType === 'image/png') {
-                    $this->pdf->addPngFromFile($tempFile, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
-                } else {
-                    $this->pdf->addJpegFromFile($tempFile, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
-                }
-            } catch (Exception $e) {
-                return;
-            } finally {
-                // Limpiar el archivo temporal
-                if (file_exists($tempFile)) {
-                    unlink($tempFile);
-                }
-            }
-        } elseif (file_exists($qrImage)) {
-            // Es una ruta de archivo válida - usar directamente los métodos nativos
-            $extension = strtolower(pathinfo($qrImage, PATHINFO_EXTENSION));
-
-            try {
-                if ($extension === 'png') {
-                    $this->pdf->addPngFromFile($qrImage, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
-                } else {
-                    $this->pdf->addJpegFromFile($qrImage, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
-                }
-            } catch (Exception $e) {
-                return;
-            }
-        } else {
+        if (false === $this->drawQRfile($qrImage, $qrX, $qrBottom, $qrSize)) {
             return;
         }
 
-        $this->renderQRtext($qrTitle, $qrX, $qrY, $qrSize);
-        $this->renderQRtext($qrSubtitle, $qrX, $qrY, $qrSize, false);
-    }
-
-    protected function renderQRtext(?string $qrTitle, float $qrX, float $qrY, float $qrSize, bool $title = true): void
-    {
-        if (empty($qrTitle)) {
-            return;
+        foreach ($titleLines as $i => $line) {
+            $this->pdf->addText($textX, $top - self::FONT_SIZE - $i * $lineHeight, self::FONT_SIZE, $line, 0, 'center');
+        }
+        foreach ($subtitleLines as $i => $line) {
+            $this->pdf->addText($textX, $qrBottom - $gap - self::FONT_SIZE - $i * $lineHeight, self::FONT_SIZE, $line, 0, 'center');
         }
 
-        // Añadir texto del QR si existe
-        $textX = $qrX + $qrSize / 2; // Centrar el texto horizontalmente respecto al QR
-
-        // si es título, poner encima del QR, si no, debajo
-        if ($title) {
-            $textY = $qrY - 3;
-        } else {
-            $textY = $qrY - $qrSize - 3;
-        }
-
-        // Calcular el ancho disponible para el texto (desde el inicio del QR hasta el margen derecho)
-        $pageRightMargin = $this->pdf->ez['pageWidth'] - $this->pdf->ez['rightMargin'];
-        $availableTextWidth = $pageRightMargin - $qrX;
-
-        // Estimar el ancho del texto
-        $textWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $qrTitle);
-
-        if ($textWidth <= $availableTextWidth) {
-            // El texto cabe en una línea
-            $this->pdf->addText($textX, $textY, self::FONT_SIZE, $qrTitle, 0, 'center');
-
-            // Actualizar posición Y para texto en una línea
-            $newY = $textY - self::FONT_SIZE - 10; // Altura del texto + margen
-        } else {
-            // El texto es demasiado ancho, necesitamos dividirlo en líneas
-            $words = explode(' ', $qrTitle);
-            $lines = [];
-            $currentLine = '';
-
-            // Si no hay espacios en el texto (es una sola "palabra"), dividir por caracteres
-            if (count($words) === 1) {
-                $text = $qrTitle;
-                $currentLine = '';
-
-                foreach (mb_str_split($text) as $char) {
-                    $testLine = $currentLine . $char;
-                    $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
-
-                    if ($testWidth <= $availableTextWidth) {
-                        $currentLine = $testLine;
-                    } else {
-                        if (!empty($currentLine)) {
-                            $lines[] = $currentLine;
-                            $currentLine = $char;
-                        } else {
-                            // Si un solo carácter no cabe, lo añadimos anyway
-                            $lines[] = $char;
-                        }
-                    }
-                }
-
-                // Añadir la última línea si no está vacía
-                if (!empty($currentLine)) {
-                    $lines[] = $currentLine;
-                }
-            } else {
-                // Hay espacios, dividir por palabras como antes
-                foreach ($words as $word) {
-                    $testLine = empty($currentLine) ? $word : $currentLine . ' ' . $word;
-                    $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
-
-                    if ($testWidth <= $availableTextWidth) {
-                        $currentLine = $testLine;
-                    } else {
-                        if (!empty($currentLine)) {
-                            $lines[] = $currentLine;
-                            $currentLine = $word;
-                        } else {
-                            // La palabra sola es demasiado larga, dividir por caracteres
-                            $currentLine = '';
-                            foreach (mb_str_split($word) as $char) {
-                                $testLine = $currentLine . $char;
-                                $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
-
-                                if ($testWidth <= $availableTextWidth) {
-                                    $currentLine = $testLine;
-                                } else {
-                                    if (!empty($currentLine)) {
-                                        $lines[] = $currentLine;
-                                        $currentLine = $char;
-                                    } else {
-                                        $lines[] = $char;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Añadir la última línea si no está vacía
-                if (!empty($currentLine)) {
-                    $lines[] = $currentLine;
-                }
-            }
-
-            // Renderizar las líneas centradas
-            $lineHeight = self::FONT_SIZE + 2; // Espaciado entre líneas
-            for ($i = 0; $i < count($lines); $i++) {
-                $lineY = $textY - ($i * $lineHeight);
-                $this->pdf->addText($textX, $lineY, self::FONT_SIZE, $lines[$i], 0, 'center');
-            }
-
-            // Actualizar la posición Y del PDF para evitar solapamiento con contenido posterior
-            $totalTextHeight = count($lines) * $lineHeight;
-            $newY = $textY - $totalTextHeight - 10; // 10 puntos de margen adicional
-        }
-
+        // hueco reservado: el contenido siguiente empieza por debajo del último texto del bloque
+        $bottom = empty($subtitleLines) ? $qrBottom : $qrBottom - $gap - self::FONT_SIZE - (count($subtitleLines) - 1) * $lineHeight;
+        $newY = $bottom - 10;
         if ($newY < $this->pdf->y) {
             $this->pdf->y = $newY;
         }
+    }
+
+    /** Dibuja la imagen del QR (ruta de fichero o data URI) con su esquina inferior izquierda en ($x, $y). false si no se pudo. */
+    protected function drawQRfile(string $qrImage, float $x, float $y, float $size)
+    {
+        $tempFile = null;
+        $file = $qrImage;
+        $isPng = 'png' === strtolower(pathinfo($qrImage, PATHINFO_EXTENSION));
+
+        if (str_starts_with($qrImage, 'data:image/')) {
+            $imageData = base64_decode(explode(',', $qrImage, 2)[1] ?? $qrImage);
+            if (false === $imageData || '' === $imageData) {
+                return false;
+            }
+            $isPng = !preg_match('/data:image\/(jpe?g)/', $qrImage);
+            $tempFile = tempnam(sys_get_temp_dir(), 'qr_') . ($isPng ? '.png' : '.jpg');
+            if (!file_put_contents($tempFile, $imageData)) {
+                return false;
+            }
+            $file = $tempFile;
+        } elseif (!file_exists($qrImage)) {
+            return false;
+        }
+
+        try {
+            $isPng ? $this->pdf->addPngFromFile($file, $x, $y, $size, $size) : $this->pdf->addJpegFromFile($file, $x, $y, $size, $size);
+            return true;
+        } catch (Exception $e) {
+            return false;
+        } finally {
+            if (null !== $tempFile && file_exists($tempFile)) {
+                unlink($tempFile);
+            }
+        }
+    }
+
+    /** Parte un texto en lineas que caben en $width (por palabras; una palabra mas ancha que la linea se parte por caracteres). */
+    protected function wrapQRtext(?string $text, float $width): array
+    {
+        $text = trim((string)$text);
+        if ('' === $text) {
+            return [];
+        }
+
+        $lines = [];
+        $current = '';
+        foreach (explode(' ', $text) as $word) {
+            $candidate = '' === $current ? $word : $current . ' ' . $word;
+            if ($this->pdf->getTextWidth(self::FONT_SIZE, $candidate) <= $width) {
+                $current = $candidate;
+                continue;
+            }
+            if ('' !== $current) {
+                $lines[] = $current;
+                $current = '';
+            }
+            // palabra suelta demasiado ancha: por caracteres
+            foreach (mb_str_split($word) as $char) {
+                if ('' !== $current && $this->pdf->getTextWidth(self::FONT_SIZE, $current . $char) > $width) {
+                    $lines[] = $current;
+                    $current = '';
+                }
+                $current .= $char;
+            }
+        }
+        if ('' !== $current) {
+            $lines[] = $current;
+        }
+
+        return $lines;
     }
 }

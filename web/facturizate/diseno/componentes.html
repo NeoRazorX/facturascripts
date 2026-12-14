@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Facturizate · muestra de componentes</title>
+<meta name="robots" content="noindex">
+<link rel="preload" href="fonts/alexandria-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="tokens.css">
+<style>.demo-label{font:600 .75rem var(--font);letter-spacing:.08em;text-transform:uppercase;color:var(--c-muted);margin:0 0 var(--s-3)}.hero-art{background:var(--c-tint);border-radius:var(--r-lg);aspect-ratio:4/3;display:grid;place-items:center;max-width:100%}</style>
+</head>
+<body>
+<a class="skip" href="#main">Saltar al contenido</a>
+
+<!-- ICONOS: sprite SVG propio, trazo 2, 24x24, currentColor -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M9 14l2.2 2.2L15.5 12"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM20 14v3M14 20h3M20 20h0"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+</svg>
+
+<header class="header">
+  <div class="container header__in">
+    <a class="header__logo" href="#" aria-label="Facturizate, inicio">
+      <svg viewBox="0 0 150 36" role="img" aria-label="Facturizate"><rect width="36" height="36" rx="9" fill="#152d56"/><path d="M10 6h11l6 6v18H10z" fill="#fff"/><path d="M21 6l6 6h-6z" fill="#c9d3e6"/><path d="M13.5 20.5l3 3 6-7" fill="none" stroke="#f00" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><text x="44" y="26" font-family="Alexandria,sans-serif" font-weight="800" font-size="17" fill="#152d56">FACTURIZATE</text></svg>
+    </a>
+    <nav class="header__nav" aria-label="Principal"><a href="#precios">Precios</a><a href="#faq">Preguntas</a><a href="#contratar">Contratar</a></nav>
+    <a class="btn btn--primary" href="#contratar">Empezar</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="section">
+  <div class="container grid grid--2" style="align-items:center">
+    <div>
+      <p class="eyebrow">Facturación VERI*FACTU</p>
+      <h1>Factura sin líos y cumple con Hacienda</h1>
+      <p class="lead">Facturas listas para VERI*FACTU en minutos, desde el móvil o el ordenador.</p>
+      <p style="display:flex;flex-wrap:wrap;gap:.75rem"><a class="btn btn--primary btn--lg" href="#contratar">Contratar ahora</a><a class="btn btn--secondary btn--lg" href="#precios">Ver precios</a></p>
+      <ul class="trust"><li>Sin permanencia</li><li>Soporte en español</li><li>Datos en la UE</li></ul>
+    </div>
+    <div class="hero-art" role="img" aria-label="Factura con sello de verificación"><svg width="120" height="120" viewBox="0 0 24 24" fill="none" stroke="#152d56" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-doc"/></svg></div>
+  </div>
+</section>
+
+<section class="section section--surface">
+  <div class="container">
+    <p class="eyebrow">Cómo funciona</p><span class="rule"></span>
+    <h2>Tres pasos y facturas en regla</h2>
+    <div class="grid grid--3" style="margin-top:2rem">
+      <div class="card"><div class="step__n">1</div><h3>Contrata</h3><p>Elige plan y rellena tus datos fiscales.</p></div>
+      <div class="card"><div class="step__n">2</div><h3>Configura</h3><p>Sube tu certificado y tu logo.</p></div>
+      <div class="card"><div class="step__n">3</div><h3>Factura</h3><p>Emite y envía; nosotros lo remitimos.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--navy on-navy">
+  <div class="container grid grid--2" style="align-items:center">
+    <div><p class="eyebrow">Cumplimiento</p><h2>Preparado para VERI*FACTU</h2><p class="lead">Registro, huella y código QR en cada factura.</p><a class="btn btn--secondary" href="#faq">Más información</a></div>
+    <ul class="checks" style="color:#fff"><li>Código QR de verificación</li><li>Registro inalterable</li><li>Envío a la AEAT</li></ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div style="text-align:center;max-width:40rem;margin:0 auto 3rem"><p class="eyebrow">Precios</p><h2>Un plan para cada negocio</h2></div>
+    <div class="pricing" id="precios">
+      <article class="plan"><h3 class="plan__name">Autónomo</h3><p class="plan__for">Para facturar tú solo.</p>
+        <p class="plan__price"><span class="plan__amount">9 €</span><span class="plan__per">/mes + IVA</span></p><p class="plan__note">Sin permanencia</p>
+        <ul class="checks"><li>1 usuario</li><li>Facturas ilimitadas</li><li>VERI*FACTU incluido</li></ul>
+        <a class="btn btn--secondary btn--block" href="#contratar" aria-label="Elegir plan Autónomo">Elegir Autónomo</a></article>
+      <article class="plan plan--featured"><span class="plan__flag">Más elegido</span><h3 class="plan__name">Pyme</h3><p class="plan__for">Para equipos pequeños.</p>
+        <p class="plan__price"><span class="plan__amount">19 €</span><span class="plan__per">/mes + IVA</span></p><p class="plan__note">Sin permanencia</p>
+        <ul class="checks"><li>Hasta 5 usuarios</li><li>Todo lo de Autónomo</li><li>Soporte prioritario</li></ul>
+        <a class="btn btn--primary btn--block" href="#contratar" aria-label="Elegir plan Pyme">Elegir Pyme</a></article>
+      <article class="plan"><h3 class="plan__name">Empresa</h3><p class="plan__for">Varias sociedades.</p>
+        <p class="plan__price"><span class="plan__amount">39 €</span><span class="plan__per">/mes + IVA</span></p><p class="plan__note">Sin permanencia</p>
+        <ul class="checks"><li>Usuarios ilimitados</li><li>Todo lo de Pyme</li><li>Gestor asignado</li></ul>
+        <a class="btn btn--secondary btn--block" href="#contratar" aria-label="Elegir plan Empresa">Elegir Empresa</a></article>
+    </div>
+    <p class="small muted" style="text-align:center;margin-top:1.5rem">Importes de muestra: sustituir por los reales de la estrategia.</p>
+  </div>
+</section>
+
+<section class="section section--surface" id="faq">
+  <div class="container container--narrow">
+    <h2>Preguntas frecuentes</h2>
+    <div class="faq">
+      <details open><summary>¿Qué es VERI*FACTU?</summary><div class="faq__a">Sistema de la AEAT para emitir facturas verificables.</div></details>
+      <details><summary>¿Puedo cancelar cuando quiera?</summary><div class="faq__a">Sí, sin permanencia.</div></details>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="contratar">
+  <div class="container container--narrow">
+    <h2>Contrata Facturizate</h2>
+    <form class="form" novalidate>
+      <div class="field"><label for="n">Nombre o razón social</label><input class="input" id="n" name="n" autocomplete="organization" required></div>
+      <div class="field"><label for="nif">NIF/CIF</label><input class="input" id="nif" name="nif" aria-invalid="true" aria-describedby="nif-e" required>
+        <p class="error" id="nif-e" role="alert">Revisa el NIF: debe tener 9 caracteres.</p></div>
+      <div class="field"><label for="e">Correo electrónico</label><input class="input" id="e" type="email" autocomplete="email" aria-describedby="e-h" required><span class="hint" id="e-h">Te enviaremos el enlace de acceso.</span></div>
+      <div class="field"><label for="p">Plan</label><select class="select" id="p"><option>Autónomo</option><option selected>Pyme</option><option>Empresa</option></select></div>
+      <div class="check"><input type="checkbox" id="t" required><label for="t">He leído la <a href="#">política de privacidad</a> y acepto las <a href="#">condiciones</a>.</label></div>
+      <button class="btn btn--primary btn--lg btn--block" type="submit">Contratar</button>
+      <div class="alert alert--ok" role="status">Estado correcto: recibirás un correo en unos minutos.</div>
+    </form>
+  </div>
+</section>
+</main>
+
+<footer class="footer"><div class="container grid grid--3">
+  <div><p><strong style="color:#fff">Facturizate</strong></p><p>Facturación VERI*FACTU para pymes y autónomos.</p></div>
+  <div><h4>Legal</h4><ul><li><a href="#">Aviso legal</a></li><li><a href="#">Privacidad</a></li><li><a href="#">Cookies</a></li></ul></div>
+  <div><h4>Contacto</h4><ul><li><a href="#">Escríbenos</a></li></ul></div>
+</div></footer>
+</body>
+</html>
