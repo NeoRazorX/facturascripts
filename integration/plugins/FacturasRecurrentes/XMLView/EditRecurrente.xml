@@ -45,6 +45,11 @@
                     <values source="formaspago" fieldcode="codpago" fieldtitle="descripcion"/>
                 </widget>
             </column>
+            <column name="retention" numcolumns="2" order="132">
+                <widget type="select" fieldname="codretencion">
+                    <values source="retenciones" fieldcode="codretencion" fieldtitle="descripcion"/>
+                </widget>
+            </column>
             <column name="observations" numcolumns="12" order="135"><widget type="textarea" fieldname="observaciones"/></column>
         </group>
         <group name="schedule" title="recurring-schedule" numcolumns="12">

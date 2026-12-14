@@ -18,6 +18,7 @@ class RecurrenteLinea extends ModelClass
     public $pvpunitario;
     public $dtopor;
     public $codimpuesto;
+    public $codretencion;
 
     public function clear(): void
     {
@@ -42,6 +43,7 @@ class RecurrenteLinea extends ModelClass
         $this->descripcion = Tools::noHtml($this->descripcion);
         $this->referencia = Tools::noHtml($this->referencia) ?: null;
         $this->codimpuesto = $this->codimpuesto ?: null;
+        $this->codretencion = $this->codretencion ?: null;
         if (empty($this->referencia) && empty($this->descripcion)) {
             return false;
         }

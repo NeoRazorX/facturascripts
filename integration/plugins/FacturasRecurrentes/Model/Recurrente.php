@@ -21,6 +21,7 @@ class Recurrente extends ModelClass
     public $tipodoc;
     public $codserie;
     public $codpago;
+    public $codretencion;
     public $observaciones;
     public $unidad;
     public $cada;
@@ -73,6 +74,7 @@ class Recurrente extends ModelClass
     {
         $this->nombre = Tools::noHtml($this->nombre);
         $this->observaciones = Tools::noHtml($this->observaciones);
+        $this->codretencion = $this->codretencion ?: null;
         if (empty($this->nombre)) {
             return false;
         }

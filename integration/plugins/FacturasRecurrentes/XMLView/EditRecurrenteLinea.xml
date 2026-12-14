@@ -18,6 +18,11 @@
                     <values source="impuestos" fieldcode="codimpuesto" fieldtitle="descripcion"/>
                 </widget>
             </column>
+            <column name="retention" numcolumns="2" order="160">
+                <widget type="select" fieldname="codretencion">
+                    <values source="retenciones" fieldcode="codretencion" fieldtitle="descripcion"/>
+                </widget>
+            </column>
         </group>
     </columns>
 </view>

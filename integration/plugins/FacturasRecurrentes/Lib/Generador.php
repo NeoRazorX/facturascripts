@@ -215,6 +215,11 @@ final class Generador
             if (!empty($l->codimpuesto) && $l->codimpuesto !== $nueva->codimpuesto) {
                 $nueva->setTax($l->codimpuesto);
             }
+            // retención de la línea, o la de la plantilla; sin ninguna se mantiene la heredada del cliente/proveedor
+            $codret = $l->codretencion ?: $cfg->codretencion;
+            if (!empty($codret)) {
+                $nueva->setRetention($codret);
+            }
             $lineas[] = $nueva;
         }
         if (empty($lineas)) {
