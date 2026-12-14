@@ -90,6 +90,19 @@ final class Sso
         return null;
     }
 
+    /** Billete de orden de cuenta hacia el master (aud propio: no vale como billete de acceso). */
+    public static function firmar(string $secret, array $datos, ?int $now = null): string
+    {
+        $now = $now ?? time();
+        $b = fn(string $s) => rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
+        $r = bin2hex(random_bytes(16));
+        $r[12] = '4';
+        $r[16] = '89ab'[random_int(0, 3)];
+        $jti = substr($r, 0, 8) . '-' . substr($r, 8, 4) . '-' . substr($r, 12, 4) . '-' . substr($r, 16, 4) . '-' . substr($r, 20);
+        $p = $b(json_encode(['aud' => 'facturizate-cuenta', 'jti' => $jti, 'iat' => $now, 'exp' => $now + self::TTL] + $datos));
+        return 'v1.' . $p . '.' . $b(hash_hmac('sha256', 'v1.' . $p, $secret, true));
+    }
+
     private static function b64d(string $s): ?string
     {
         $r = base64_decode(strtr($s, '-_', '+/'), true);
