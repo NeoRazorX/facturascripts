@@ -35,6 +35,18 @@
                 </div>
                 <div class="form-text">Que el servidor lo acepte no garantiza la bandeja de entrada: revisa también spam.</div>
             </form>
+            <h2 class="h5">Correo del sistema (recuperar contraseña e invitaciones)</h2>
+            <div class="alert alert-{{ r.sistema ? 'success' : 'danger' }}">
+                {% if r.sistema %}
+                    Configurado: sale por el buzón noreply de Facturizate.
+                {% else %}
+                    <strong>No configurado en este espacio.</strong> Los correos de recuperar contraseña usan el correo de este espacio{% if r.mailer != 'smtp' %}, que no tiene SMTP, y no llegarán{% endif %}. Pide al administrador de la plataforma que lo active.
+                {% endif %}
+            </div>
+            <form method="post" action="{{ asset('EstadoCorreo') }}" class="mb-4">
+                {{ formToken() }}<input type="hidden" name="action" value="prueba-sistema"><input type="hidden" name="destino" value="{{ fsc.user.email }}">
+                <button class="btn btn-outline-primary">Enviar prueba del correo del sistema a {{ fsc.user.email }}</button>
+            </form>
             {% if fsc.dominio is not empty %}
                 <h2 class="h5">Dominio del remitente</h2>
                 <ul class="list-group mb-3">

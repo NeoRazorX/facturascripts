@@ -40,6 +40,8 @@ class EstadoCorreo extends Controller
             $this->resultado = Estado::probarConexion();
         } elseif ('prueba' === $action) {
             $this->resultado = Estado::enviarPrueba((string)$this->request->input('destino', $user->email));
+        } elseif ('prueba-sistema' === $action) {
+            $this->resultado = Estado::enviarPrueba((string)$this->request->input('destino', $user->email), true);
         } elseif ('dominio' === $action) {
             $remitente = (string)$this->resumen['remitente'];
             $this->dominio = Estado::comprobarDominio(substr(strrchr($remitente, '@') ?: '', 1));
