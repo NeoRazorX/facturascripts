@@ -194,6 +194,62 @@ final class ContactoTest extends TestCase
         $this->assertTrue($proveedor->delete());
     }
 
+    public function testIsCustomerDefault(): void
+    {
+        // un contacto sin guardar o sin vincular no es el predeterminado de nadie
+        $contacto = new Contacto();
+        $this->assertFalse($contacto->isCustomerDefault());
+        $contacto->nombre = 'Test Contacto';
+        $this->assertTrue($contacto->save(), 'contact-cant-save');
+        $this->assertFalse($contacto->isCustomerDefault());
+
+        // el contacto que se crea con el cliente es su predeterminado de facturación
+        $cliente = $this->getRandomCustomer('ContactoTest');
+        $this->assertTrue($cliente->save(), 'customer-cant-save');
+        $predeterminado = $cliente->getDefaultAddress();
+        $this->assertTrue($predeterminado->isCustomerDefault());
+
+        // también cuenta el contacto de envío
+        $cliente->idcontactoenv = $contacto->idcontacto;
+        $this->assertTrue($cliente->save(), 'customer-cant-save');
+        $this->assertTrue($contacto->isCustomerDefault());
+
+        // el modelo no impide eliminarlo: lo desvincula
+        $this->assertTrue($contacto->delete(), 'contact-cant-delete');
+        $this->assertTrue($cliente->reload());
+        $this->assertNull($cliente->idcontactoenv);
+
+        // eliminamos
+        $this->assertTrue($predeterminado->delete(), 'contact-cant-delete');
+        $this->assertTrue($cliente->delete(), 'customer-cant-delete');
+    }
+
+    public function testIsSupplierDefault(): void
+    {
+        // un contacto sin guardar o sin vincular no es el predeterminado de nadie
+        $contacto = new Contacto();
+        $this->assertFalse($contacto->isSupplierDefault());
+        $contacto->nombre = 'Test Contacto';
+        $this->assertTrue($contacto->save(), 'contact-cant-save');
+        $this->assertFalse($contacto->isSupplierDefault());
+
+        // el contacto que se crea con el proveedor es su predeterminado
+        $proveedor = $this->getRandomSupplier('ContactoTest');
+        $this->assertTrue($proveedor->save(), 'supplier-cant-save');
+        $predeterminado = $proveedor->getDefaultAddress();
+        $this->assertTrue($predeterminado->isSupplierDefault());
+        $this->assertFalse($predeterminado->isCustomerDefault());
+
+        // el modelo no impide eliminarlo: lo desvincula
+        $this->assertTrue($predeterminado->delete(), 'contact-cant-delete');
+        $this->assertTrue($proveedor->reload());
+        $this->assertNull($proveedor->idcontacto);
+
+        // eliminamos
+        $this->assertTrue($contacto->delete(), 'contact-cant-delete');
+        $this->assertTrue($proveedor->delete(), 'supplier-cant-delete');
+    }
+
     public function testCantCreateEmpty(): void
     {
         $contact = new Contacto();

@@ -100,6 +100,72 @@ final class EditContactoTest extends TestCase
         }
     }
 
+    public function testDeleteDefaultCustomerContactIsBlocked(): void
+    {
+        // creamos un cliente: al guardar se crea su contacto predeterminado
+        $customer = $this->getRandomCustomer('EditContactoTest');
+        $this->assertTrue($customer->save());
+        $contact = $customer->getDefaultAddress();
+        $this->assertTrue($contact->exists());
+
+        // creamos un contacto sin vincular
+        $other = $this->getRandomContact('EditContactoTest');
+        $this->assertTrue($other->save());
+
+        try {
+            // el contacto predeterminado del cliente no se puede eliminar desde el controlador
+            $this->runController($contact, 'delete', true, true, ['code' => $contact->idcontacto]);
+            $this->assertTrue($contact->exists(), 'default-contact-deleted');
+            $this->assertTrue($customer->reload());
+            $this->assertEquals($contact->idcontacto, $customer->idcontactofact);
+
+            // tampoco si solo es el contacto de envío
+            $customer->idcontactoenv = $other->idcontacto;
+            $this->assertTrue($customer->save());
+            $this->runController($other, 'delete', true, true, ['code' => $other->idcontacto]);
+            $this->assertTrue($other->exists(), 'shipping-contact-deleted');
+
+            // al dejar de ser predeterminado, sí se puede eliminar
+            $customer->idcontactoenv = null;
+            $this->assertTrue($customer->save());
+            $this->runController($other, 'delete', true, true, ['code' => $other->idcontacto]);
+            $this->assertFalse($other->exists(), 'contact-not-deleted');
+        } finally {
+            MiniLog::clear();
+            $this->deleteContact($other);
+            $this->deleteContact($contact);
+            $customer->delete();
+        }
+    }
+
+    public function testDeleteDefaultSupplierContactIsBlocked(): void
+    {
+        // creamos un proveedor: al guardar se crea su contacto predeterminado
+        $supplier = $this->getRandomSupplier('EditContactoTest');
+        $this->assertTrue($supplier->save());
+        $contact = $supplier->getDefaultAddress();
+        $this->assertTrue($contact->exists());
+
+        try {
+            // el contacto predeterminado del proveedor no se puede eliminar desde el controlador
+            $this->runController($contact, 'delete', true, true, ['code' => $contact->idcontacto]);
+            $this->assertTrue($contact->exists(), 'default-contact-deleted');
+            $this->assertTrue($supplier->reload());
+            $this->assertEquals($contact->idcontacto, $supplier->idcontacto);
+
+            // al dejar de ser predeterminado, sí se puede eliminar
+            Proveedor::table()
+                ->whereEq('codproveedor', $supplier->codproveedor)
+                ->update(['idcontacto' => null]);
+            $this->runController($contact, 'delete', true, true, ['code' => $contact->idcontacto]);
+            $this->assertFalse($contact->exists(), 'contact-not-deleted');
+        } finally {
+            MiniLog::clear();
+            $this->deleteContact($contact);
+            $supplier->delete();
+        }
+    }
+
     public function testEditDefaultContactKeepsCustomerFax(): void
     {
         // creamos un cliente con fax

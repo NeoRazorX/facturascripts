@@ -249,6 +249,34 @@ class Contacto extends ModelClass
         return parent::install();
     }
 
+    /**
+     * Indica si es el contacto predeterminado de facturación o de envío de algún cliente.
+     * Los controladores lo usan para impedir que el usuario lo elimine por error;
+     * delete() no lo comprueba: desvincula el contacto de sus clientes y lo elimina.
+     */
+    public function isCustomerDefault(): bool
+    {
+        if (empty($this->idcontacto)) {
+            return false;
+        }
+
+        return DinCliente::table()->whereEq('idcontactofact', $this->idcontacto)->count() > 0
+            || DinCliente::table()->whereEq('idcontactoenv', $this->idcontacto)->count() > 0;
+    }
+
+    /**
+     * Indica si es el contacto predeterminado de algún proveedor. Igual que con
+     * isCustomerDefault(), solo los controladores impiden eliminarlo.
+     */
+    public function isSupplierDefault(): bool
+    {
+        if (empty($this->idcontacto)) {
+            return false;
+        }
+
+        return DinProveedor::table()->whereEq('idcontacto', $this->idcontacto)->count() > 0;
+    }
+
     protected function onDelete(): void
     {
         // desvinculamos el contacto de los clientes y proveedores
