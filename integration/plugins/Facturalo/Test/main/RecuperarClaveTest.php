@@ -43,6 +43,7 @@ final class RecuperarClaveTest extends TestCase
         putenv('FACTURALO_SMTP_USER');
         putenv('FACTURALO_SMTP_PASS_B64');
         $this->assertFalse(CorreoSistema::configurado());
+        $this->assertFalse(CorreoSistema::create()->to('x@example.test')->subject('t')->body('t')->send(), 'sin buzón del sistema no se envía ni cae al correo del tenant');
 
         putenv('FACTURALO_SMTP_USER=noreply@facturizate.com');
         putenv('FACTURALO_SMTP_PASS_B64=' . base64_encode('cl$ave"deprueba'));
