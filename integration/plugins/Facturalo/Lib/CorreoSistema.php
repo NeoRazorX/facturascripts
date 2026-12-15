@@ -7,7 +7,7 @@ use FacturaScripts\Core\Tools;
 /**
  * Correo de sistema de la plataforma (recuperar contraseña): sale por el buzón noreply de Facturizate,
  * no por el correo del tenant (cada tenant configura el suyo para sus facturas). Las credenciales van en el
- * pool PHP-FPM (FACTURALO_SMTP_*, las pone set-smtp-sistema.sh). Sin ellas se usa el correo del tenant, como antes.
+ * pool PHP-FPM (FACTURALO_SMTP_*, las pone set-smtp-sistema.sh). Sin ellas NO se envía: nunca se mezcla con el correo del tenant.
  */
 class CorreoSistema extends NewMail
 {
@@ -49,8 +49,10 @@ class CorreoSistema extends NewMail
     /** send() vuelve a leer del tenant las copias (CC/CCO): en un correo con un enlace de acceso no pueden salir a nadie más. */
     public function send(): bool
     {
+        // el correo de la plataforma nunca sale por el correo comercial del tenant (ni cae a mail() local)
         if (false === static::configurado()) {
-            return parent::send();
+            Tools::log()->error('Correo del sistema no configurado en este espacio: no se envía (no se usa el correo del cliente)');
+            return false;
         }
         $cc = Tools::settings('email', 'emailcc', '');
         $bcc = Tools::settings('email', 'emailbcc', '');
