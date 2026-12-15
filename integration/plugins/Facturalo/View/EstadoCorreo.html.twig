@@ -35,7 +35,8 @@
                 </div>
                 <div class="form-text">Que el servidor lo acepte no garantiza la bandeja de entrada: revisa también spam.</div>
             </form>
-            <h2 class="h5">Correo del sistema (recuperar contraseña e invitaciones)</h2>
+            {% if fsc.esStaff %}
+            <h2 class="h5">Correo del sistema (solo personal de la plataforma)</h2>
             <div class="alert alert-{{ r.sistema ? 'success' : 'danger' }}">
                 {% if r.sistema %}
                     Configurado: sale por el buzón noreply de Facturizate.
@@ -47,6 +48,7 @@
                 {{ formToken() }}<input type="hidden" name="action" value="prueba-sistema"><input type="hidden" name="destino" value="{{ fsc.user.email }}">
                 <button class="btn btn-outline-primary">Enviar prueba del correo del sistema a {{ fsc.user.email }}</button>
             </form>
+            {% endif %}
             {% if fsc.dominio is not empty %}
                 <h2 class="h5">Dominio del remitente</h2>
                 <ul class="list-group mb-3">

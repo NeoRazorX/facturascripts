@@ -24,7 +24,9 @@ final class EstadoCorreo
 
         if ('smtp' !== $mailer) {
             $nivel = 'rojo';
-            $avisos[] = 'El correo sale por la función mail() del servidor, no por un SMTP propio. Casi seguro acaba en spam o no llega. Configura el SMTP de tu proveedor.';
+            $avisos[] = '' !== $host
+                ? 'Tienes un servidor SMTP rellenado (' . $host . '), pero el «Controlador de correo» está en «' . ($mailer ?: 'Mail') . '», así que los correos NO salen por ese SMTP: salen por mail() del servidor y casi seguro no llegan. Cámbialo a «SMTP» en Administrador → Email → Avanzado y guarda.'
+                : 'El correo sale por la función mail() del servidor, no por un SMTP propio. Casi seguro acaba en spam o no llega. Configura el SMTP de tu proveedor.';
         } elseif ('' === $host) {
             $nivel = 'rojo';
             $avisos[] = 'Falta el servidor SMTP.';
