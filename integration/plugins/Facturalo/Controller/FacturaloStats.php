@@ -41,42 +41,121 @@ class FacturaloStats extends Controller
         }
     }
 
-    private function build(): array
+    /** Filtro de empresa y, si el rol es «solo sus datos», de nick, para una página de listado. */
+    private function whereFor(string $page): string
     {
         $db = $this->dataBase;
         $where = 'f.idempresa = ' . $db->var2str($this->empresa->idempresa);
-        if ($this->user->can('ListFacturaCliente', 'only-owner-data')) {
+        if ($this->user->can($page, 'only-owner-data')) {
             $where .= ' AND f.nick = ' . $db->var2str($this->user->nick);
         }
+        return $where;
+    }
 
-        // ventas mensuales: últimos 12 meses (mes actual incluido)
-        $from = date('Y-m-01', strtotime('-11 months'));
-        $rows = $db->select('SELECT EXTRACT(YEAR FROM f.fecha) AS y, EXTRACT(MONTH FROM f.fecha) AS m, SUM(f.neto) AS t, COUNT(*) AS n'
-            . ' FROM facturascli f WHERE ' . $where . ' AND f.fecha >= ' . $db->var2str($from)
-            . ' GROUP BY EXTRACT(YEAR FROM f.fecha), EXTRACT(MONTH FROM f.fecha)');
-        $byMonth = [];
+    /**
+     * Neto e IVA (+ recargo) por día (periodo mensual) o por mes, dentro de [$from, $to).
+     * @return array<string, array{net: float, tax: float}>
+     */
+    private function grouped(string $table, string $where, string $from, string $to, bool $byDay): array
+    {
+        $db = $this->dataBase;
+        $rows = $db->select('SELECT EXTRACT(YEAR FROM f.fecha) AS y, EXTRACT(MONTH FROM f.fecha) AS m, EXTRACT(DAY FROM f.fecha) AS d,'
+            . ' SUM(f.neto) AS n, SUM(f.totaliva + f.totalrecargo) AS t FROM ' . $table . ' f WHERE ' . $where
+            . ' AND f.fecha >= ' . $db->var2str($from) . ' AND f.fecha < ' . $db->var2str($to)
+            . ' GROUP BY EXTRACT(YEAR FROM f.fecha), EXTRACT(MONTH FROM f.fecha), EXTRACT(DAY FROM f.fecha)');
+        $out = [];
         foreach ($rows as $r) {
-            $byMonth[sprintf('%04d-%02d', $r['y'], $r['m'])] = (float)$r['t'];
+            $key = $byDay ? (string)(int)$r['d'] : sprintf('%04d-%02d', $r['y'], $r['m']);
+            $out[$key] = [
+                'net' => ($out[$key]['net'] ?? 0) + (float)$r['n'],
+                'tax' => ($out[$key]['tax'] ?? 0) + (float)$r['t'],
+            ];
         }
-        $monthly = [];
-        for ($i = 11; $i >= 0; $i--) {
-            $key = date('Y-m', strtotime(date('Y-m-01') . " -$i months"));
-            $monthly[] = ['month' => $key, 'total' => round($byMonth[$key] ?? 0, 2)];
+        return $out;
+    }
+
+    private function build(): array
+    {
+        $db = $this->dataBase;
+        $where = $this->whereFor('ListFacturaCliente');
+
+        // periodo elegido: mes, trimestre o año en curso, y el anterior para comparar
+        $period = $this->request->query('period', 'month');
+        if ('quarter' === $period) {
+            $from = date('Y-') . sprintf('%02d-01', intdiv((int)date('n') - 1, 3) * 3 + 1);
+            $to = date('Y-m-d', strtotime($from . ' +3 months'));
+            $prevFrom = date('Y-m-d', strtotime($from . ' -3 months'));
+        } elseif ('year' === $period) {
+            $from = date('Y-01-01');
+            $to = date('Y-01-01', strtotime('+1 year'));
+            $prevFrom = date('Y-01-01', strtotime('-1 year'));
+        } else {
+            $period = 'month';
+            $from = date('Y-m-01');
+            $to = date('Y-m-01', strtotime('+1 month'));
+            $prevFrom = date('Y-m-01', strtotime('-1 month'));
         }
 
-        // ejercicio actual (si no hay, los últimos 12 meses)
+        $byDay = 'month' === $period;
+        $keys = [];
+        if ($byDay) {
+            for ($d = 1, $n = (int)date('t', strtotime($from)); $d <= $n; $d++) {
+                $keys[] = (string)$d;
+            }
+        } else {
+            for ($t = strtotime($from); $t < strtotime($to); $t = strtotime(date('Y-m-d', $t) . ' +1 month')) {
+                $keys[] = date('Y-m', $t);
+            }
+        }
+
+        $canBuy = $this->user->can('ListFacturaProveedor');
+        $sources = ['sales' => ['facturascli', $where]];
+        if ($canBuy) {
+            $sources['purchases'] = ['facturasprov', $this->whereFor('ListFacturaProveedor')];
+        }
+
+        $cur = $prev = [];
+        foreach ($sources as $name => [$table, $w]) {
+            $cur[$name] = $this->grouped($table, $w, $from, $to, $byDay);
+            $prev[$name] = $this->grouped($table, $w, $prevFrom, $from, false);
+        }
+        $sum = function (array $rows, string $field): float {
+            return round(array_sum(array_column($rows, $field)), 2);
+        };
+        $serie = function (string $name, string $field) use ($keys, $cur): array {
+            return array_map(function ($k) use ($name, $field, $cur) {
+                return round($cur[$name][$k][$field] ?? 0, 2);
+            }, $keys);
+        };
+
+        $series = ['sales' => $serie('sales', 'net'), 'vatOut' => $serie('sales', 'tax')];
+        $totals = [
+            'sales' => ['cur' => $sum($cur['sales'], 'net'), 'prev' => $sum($prev['sales'], 'net')],
+            'vatOut' => ['cur' => $sum($cur['sales'], 'tax'), 'prev' => $sum($prev['sales'], 'tax')],
+        ];
+        if ($canBuy) {
+            $series['purchases'] = $serie('purchases', 'net');
+            $series['vatIn'] = $serie('purchases', 'tax');
+            $series['vatResult'] = array_map(function ($o, $i) {
+                return round($o - $i, 2);
+            }, $series['vatOut'], $series['vatIn']);
+            $totals['purchases'] = ['cur' => $sum($cur['purchases'], 'net'), 'prev' => $sum($prev['purchases'], 'net')];
+            $totals['vatIn'] = ['cur' => $sum($cur['purchases'], 'tax'), 'prev' => $sum($prev['purchases'], 'tax')];
+            $totals['vatResult'] = [
+                'cur' => round($totals['vatOut']['cur'] - $totals['vatIn']['cur'], 2),
+                'prev' => round($totals['vatOut']['prev'] - $totals['vatIn']['prev'], 2),
+            ];
+        }
+
+        // estado y top clientes del mismo periodo
         $today = date('Y-m-d');
-        $ex = $db->select('SELECT codejercicio FROM ejercicios WHERE idempresa = ' . $db->var2str($this->empresa->idempresa)
-            . ' AND fechainicio <= ' . $db->var2str($today) . ' AND fechafin >= ' . $db->var2str($today) . ' LIMIT 1');
-        $period = empty($ex)
-            ? ' AND f.fecha >= ' . $db->var2str($from)
-            : ' AND f.codejercicio = ' . $db->var2str($ex[0]['codejercicio']);
+        $period_sql = ' AND f.fecha >= ' . $db->var2str($from) . ' AND f.fecha < ' . $db->var2str($to);
 
         // estado de las facturas: cobrada / vencida (algún recibo impagado ya vencido) / pendiente
         $st = $db->select('SELECT SUM(CASE WHEN f.pagada THEN 1 ELSE 0 END) AS paid,'
             . ' SUM(CASE WHEN f.pagada THEN 0 WHEN EXISTS (SELECT 1 FROM recibospagoscli r WHERE r.idfactura = f.idfactura'
             . ' AND r.pagado = FALSE AND r.vencimiento < ' . $db->var2str($today) . ') THEN 1 ELSE 0 END) AS overdue,'
-            . ' COUNT(*) AS total FROM facturascli f WHERE ' . $where . $period)[0] ?? [];
+            . ' COUNT(*) AS total FROM facturascli f WHERE ' . $where . $period_sql)[0] ?? [];
         $paid = (int)($st['paid'] ?? 0);
         $overdue = (int)($st['overdue'] ?? 0);
         $total = (int)($st['total'] ?? 0);
@@ -84,13 +163,17 @@ class FacturaloStats extends Controller
         // top 5 clientes por facturación (neto)
         $top = [];
         foreach ($db->select('SELECT f.codcliente, MAX(f.nombrecliente) AS nombre, SUM(f.neto) AS t FROM facturascli f WHERE '
-            . $where . $period . ' GROUP BY f.codcliente ORDER BY t DESC LIMIT 5') as $r) {
+            . $where . $period_sql . ' GROUP BY f.codcliente ORDER BY t DESC LIMIT 5') as $r) {
             $top[] = ['name' => (string)$r['nombre'], 'total' => round((float)$r['t'], 2)];
         }
 
         return [
             'currency' => $this->empresa->coddivisa ?? 'EUR',
-            'monthly' => $monthly,
+            'period' => $period,
+            'group' => $byDay ? 'day' : 'month',
+            'keys' => $keys,
+            'series' => $series,
+            'totals' => $totals,
             'status' => ['paid' => $paid, 'overdue' => $overdue, 'pending' => max(0, $total - $paid - $overdue)],
             'top' => $top,
         ];
