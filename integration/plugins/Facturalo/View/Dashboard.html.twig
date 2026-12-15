@@ -325,7 +325,7 @@
     <section class="row g-3 mb-4" id="flCharts" aria-label="Gráficas de ventas">
         <div class="col-lg-8">
             <div class="card h-100 fl-chart"><div class="card-body">
-                <h2 class="h6">Ventas de los últimos 12 meses <small class="text-muted fw-normal">(sin IVA)</small></h2>
+                <h2 class="h6">Ventas y compras del periodo <small class="text-muted fw-normal">(sin IVA)</small></h2>
                 <div class="fl-canvas"><canvas id="flChartMonthly" role="img" aria-label="Gráfica de barras: ventas mensuales de los últimos 12 meses. Los datos están en la tabla siguiente."></canvas>
                     <table class="visually-hidden" id="flTableMonthly"></table></div>
                 <p class="fl-empty text-muted mb-0" hidden></p>
@@ -333,7 +333,7 @@
         </div>
         <div class="col-lg-4">
             <div class="card h-100 fl-chart"><div class="card-body">
-                <h2 class="h6">Facturas por estado <small class="text-muted fw-normal">(ejercicio actual)</small></h2>
+                <h2 class="h6">Facturas por estado <small class="text-muted fw-normal">(periodo elegido)</small></h2>
                 <div class="fl-canvas"><canvas id="flChartStatus" role="img" aria-label="Gráfico de anillo: facturas cobradas, pendientes y vencidas. Los datos están en la tabla siguiente."></canvas>
                     <table class="visually-hidden" id="flTableStatus"></table></div>
                 <p class="fl-empty text-muted mb-0" hidden></p>
@@ -341,7 +341,15 @@
         </div>
         <div class="col-12">
             <div class="card fl-chart"><div class="card-body">
-                <h2 class="h6">Top 5 clientes por facturación <small class="text-muted fw-normal">(ejercicio actual, sin IVA)</small></h2>
+                <h2 class="h6">IVA repercutido, soportado y resultado <small class="text-muted fw-normal">(resultado = repercutido − soportado)</small></h2>
+                <div class="fl-canvas"><canvas id="flChartVat" role="img" aria-label="Gráfica de barras: IVA repercutido y soportado, con línea del resultado. Los datos están en la tabla siguiente."></canvas>
+                    <table class="visually-hidden" id="flTableVat"></table></div>
+                <p class="fl-empty text-muted mb-0" hidden></p>
+            </div></div>
+        </div>
+        <div class="col-12">
+            <div class="card fl-chart"><div class="card-body">
+                <h2 class="h6">Top 5 clientes por facturación <small class="text-muted fw-normal">(periodo elegido, sin IVA)</small></h2>
                 <div class="fl-canvas fl-canvas-top"><canvas id="flChartTop" role="img" aria-label="Gráfica de barras horizontales: los cinco clientes que más facturan. Los datos están en la tabla siguiente."></canvas>
                     <table class="visually-hidden" id="flTableTop"></table></div>
                 <p class="fl-empty text-muted mb-0" hidden></p>
@@ -353,6 +361,26 @@
 {% endmacro %}
 
 {% macro sectionStats(fsc) %}
+    {% if fsc.stats['sales'] is defined %}
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="h5 mb-0">Resumen</h2>
+            <div class="btn-group btn-group-sm" role="group" id="flPeriod" aria-label="Periodo">
+                <button type="button" class="btn btn-outline-primary active" data-period="month" aria-pressed="true">Mensual</button>
+                <button type="button" class="btn btn-outline-primary" data-period="quarter" aria-pressed="false">Trimestral</button>
+                <button type="button" class="btn btn-outline-primary" data-period="year" aria-pressed="false">Anual</button>
+            </div>
+        </div>
+        <div class="row g-3 mb-3">
+            {% for box in ['sales', 'purchases', 'vatOut', 'vatIn', 'vatResult'] %}
+                <div class="col-sm-6 col-xl" id="flBox-{{ box }}"></div>
+            {% endfor %}
+            {% if fsc.stats['new-customers'] is defined %}
+                <div class="col-sm-6 col-xl">
+                    {{ _self.drawStatsBox(fsc, 'new-customers', 'border-info', false) }}
+                </div>
+            {% endif %}
+        </div>
+    {% else %}
     <div class="row g-3 mb-3">
         {% if fsc.stats['purchases'] is defined %}
             <div class="col-sm-6 col-xl-3">
@@ -375,4 +403,5 @@
             </div>
         {% endif %}
     </div>
+    {% endif %}
 {% endmacro %}
