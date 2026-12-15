@@ -2,8 +2,7 @@
 namespace FacturaScripts\Plugins\Facturalo\Lib;
 
 use FacturaScripts\Core\Lib\Email\NewMail;
-use FacturaScripts\Core\Tools;
-use PHPMailer\PHPMailer\PHPMailer;
+use FacturaScripts\Core\Tools;use PHPMailer\PHPMailer\PHPMailer;
 
 /**
  * Estado real del correo del tenant. Nunca devuelve ni registra la contraseña.
@@ -51,6 +50,7 @@ final class EstadoCorreo
             'usuario' => (string)(Tools::settings('email', 'user') ?: $remitente),
             'remitente' => $remitente,
             'avisos' => $avisos,
+            'sistema' => CorreoSistema::configurado(),
         ];
     }
 
@@ -83,13 +83,14 @@ final class EstadoCorreo
     }
 
     /** Correo de prueba real a una dirección. @return array{ok:bool,mensaje:string} */
-    public static function enviarPrueba(string $destino): array
+    public static function enviarPrueba(string $destino, bool $sistema = false): array
     {
         if (false === filter_var($destino, FILTER_VALIDATE_EMAIL)) {
             return ['ok' => false, 'mensaje' => 'Escribe una dirección de correo válida.'];
         }
         $antes = count(Tools::log()::read('', ['critical', 'error', 'warning']));
-        $mail = NewMail::create();
+        // el correo del sistema (recuperar contraseña, invitaciones) sale por su propio buzón
+        $mail = $sistema ? CorreoSistema::create() : NewMail::create();
         $mail->to($destino)->subject('Prueba de correo de Facturizate')->body('Si lees esto, el servidor de correo aceptó el mensaje. No garantiza la bandeja de entrada: revisa también la carpeta de spam.');
         $ok = $mail->send();
         if ($ok) {
