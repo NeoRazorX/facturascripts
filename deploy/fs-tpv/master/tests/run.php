@@ -230,6 +230,25 @@ ok($resp($d, $ULIDS[7])['result']['state'] === 'active', 'status');
 $dr = $resp($d, $ULIDS[8]);
 ok($dr['status'] === 'succeeded' && count($dr['result']['would_remove']) >= 5 && count(array_filter($h->log, fn($l) => str_starts_with($l, 'remove '))) === $n0, 'deprovision: solo simulacion, no borra nada');
 ok(!array_filter($h->log, fn($l) => preg_match('/userdel|rm -rf|DROP |rmdir/', $l)), 'ningun comando destructivo en todo el log');
+// result.api: presente en provision y status; ausente sin secretos; la clave no llega a state, audit ni log
+ok(($resp($d, $ULIDS[7])['result']['api'] ?? null) === ['key' => 'ApiKeySecreta1234', 'idempresa' => 1], 'status: result.api = {key, idempresa}');
+ok(($resp($d, $ULIDS[0])['result']['api']['key'] ?? null) === 'ApiKeySecreta1234' && ($resp($d, $ULIDS[1])['result']['api']['key'] ?? null) === 'ApiKeySecreta1234', 'provision (y su repeticion noop): result.api presente');
+$leak = false;
+foreach (array_merge(glob("$d/w/state/*.json") ?: [], [$d . '/w/audit.log']) as $f) {
+    $leak = $leak || str_contains((string)@file_get_contents($f), 'ApiKeySecreta1234');
+}
+ok(!$leak && !array_filter($h->log, fn($l) => str_contains($l, 'ApiKeySecreta1234')), 'la clave de API no aparece en state, audit ni log de comandos');
+ok(!str_contains(redact('{"api_key":"ApiKeySecreta1234"} FS_API_KEY=ApiKeySecreta1234', ['ApiKeySecreta1234']), 'ApiKeySecreta1234'), 'redact enmascara la clave de API');
+$h->files['/etc/fs/tenants/acme.secrets'] = "FS_ADMIN=admin\nFS_ADMIN_PASS=ClaveAdminSecreta1\n";
+$drop($d, req('status', [], $ULIDS[9]));
+$a->runOnce();
+$r = $resp($d, $ULIDS[9]);
+ok($r['status'] === 'succeeded' && !isset($r['result']['api']), 'secretos sin FS_API_KEY: api se omite y el resultado sigue valido');
+unset($h->files['/etc/fs/tenants/acme.secrets']);
+$drop($d, req('status', [], '01JD000000000000000000000B'));
+$a->runOnce();
+$r = $resp($d, '01JD000000000000000000000B');
+ok($r['status'] === 'succeeded' && !isset($r['result']['api']), 'sin fichero de secretos: api se omite');
 
 // 3) rechazos: firma, protegidos, slug de otro tenant, slug ocupado, estado
 [$d, $h, $a] = $mk();

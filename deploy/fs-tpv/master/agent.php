@@ -721,6 +721,15 @@ final class Agent
     private function finish(string $file, string $id, array $req, string $status, string $tenantState, array $steps, array $result = [], ?array $error = null): void
     {
         $req += ['tenant' => null];
+        // La clave de API solo viaja en la respuesta firmada: se anade aqui (no en un paso) para que nunca pase por state/*.json ni por logs.
+        if ($status === 'succeeded' && in_array($req['action'] ?? '', ['provision', 'status'], true) && is_string($req['tenant']['slug'] ?? null)) {
+            foreach (explode("\n", (string)$this->h->read($this->d('tenants') . "/{$req['tenant']['slug']}.secrets")) as $l) {
+                if (preg_match('/^FS_API_KEY=(.+)$/', trim($l), $m) && trim($m[1], "\"'") !== '') {
+                    $result['api'] = ['key' => trim($m[1], "\"'"), 'idempresa' => 1];   // idempresa: la instancia nace con una sola empresa (id 1)
+                    break;
+                }
+            }
+        }
         $resp = response($req + ['request_id' => $id], $status, $tenantState, $steps, $result, $error, $this->now());
         $keys = $this->loadKeys();
         if ($keys) {                                       // se firma con la primera clave (kid mas bajo): rotacion = anadir kid nuevo y quitar el viejo

@@ -10,3 +10,7 @@
 8. Con todo OK, **no actives aún el temporizador**: el ensayo de alta con un slug de prueba requiere el OK del coordinador.
 9. Tras ese OK: `systemctl enable --now fs-master-agent.timer` (parar: `systemctl disable --now fs-master-agent.timer`).
 10. Marcha atrás: `systemctl disable --now fs-master-agent.timer; rm -rf /opt/fs-master /etc/systemd/system/fs-master-agent.* /etc/ssh/sshd_config.d/fs-master.conf; sshd -t && systemctl reload ssh`. Los datos de `/var/lib/fs-master` y las claves se conservan.
+
+## Clave de API en la respuesta (`provision` y `status`)
+
+Si la accion termina `succeeded`, `result.api = {key, idempresa}` entrega la `FS_API_KEY` de `/etc/fs/tenants/<slug>.secrets` y el `idempresa` (1) para que el panel sincronice facturas con la clave de esa empresa. Si el fichero o la variable no existen, `api` se omite. La clave solo se escribe en la respuesta firmada (`queue/responses/<id>.json`, 0640, grupo `fs-master`, legible solo por el panel via SFTP enjaulado); nunca en `work/state`, `audit.log` ni logs. El panel la sella y la sustituye por «[sellada]» en sus trazas.
