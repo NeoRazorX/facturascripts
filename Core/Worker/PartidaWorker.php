@@ -35,6 +35,9 @@ use FacturaScripts\Dinamic\Model\Subcuenta;
  * así que se recalculan desde esa fecha y no desde el principio. Si el asiento ya no existe
  * no se conoce la fecha, y se recalcula la subcuenta completa.
  *
+ * También atiende el evento Model.Subcuenta.Recalculate, que indica la subcuenta y la fecha
+ * desde la que recalcular: se envía al renumerar los asientos o al cambiar la fecha de uno.
+ *
  * @author Daniel Fernández Giménez <contacto@danielfg.es>
  */
 class PartidaWorker extends WorkerClass
@@ -53,9 +56,13 @@ class PartidaWorker extends WorkerClass
             return $this->done();
         }
 
-        // recalculamos los saldos de las partidas desde la fecha del asiento
-        $asiento = new Asiento();
-        $date = $asiento->load($event->param('idasiento')) ? $asiento->fecha : null;
+        // recalculamos los saldos de las partidas desde la fecha del evento o, si no la tiene,
+        // desde la fecha del asiento de la partida
+        $date = $event->param('fecha');
+        if (empty($date)) {
+            $asiento = new Asiento();
+            $date = $asiento->load($event->param('idasiento')) ? $asiento->fecha : null;
+        }
         $this->updateBalances((int)$subcuenta->idsubcuenta, $date);
 
         // calculamos los totales de la subcuenta

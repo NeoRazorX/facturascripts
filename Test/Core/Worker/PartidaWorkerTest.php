@@ -27,7 +27,9 @@ use FacturaScripts\Core\Model\Partida;
 use FacturaScripts\Core\Model\Subcuenta;
 use FacturaScripts\Core\Model\WorkEvent;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\Where;
 use FacturaScripts\Core\Worker\PartidaWorker;
+use FacturaScripts\Core\WorkQueue;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use FacturaScripts\Test\Traits\RandomDataTrait;
@@ -137,6 +139,95 @@ final class PartidaWorkerTest extends TestCase
         $this->assertSaldos([1, 3, 6, 10, 15, 21, 28, 36], array_merge($first, $same, $last));
     }
 
+    public function testRecalculateEventWithDate(): void
+    {
+        $first = $this->createEntry($this->exercise->fechainicio, [100]);
+        $last = $this->createEntry($this->exercise->fechafin, [50]);
+        $this->setSaldo($first[0], 999);
+
+        // el evento de recálculo con fecha solo recalcula desde esa fecha
+        $event = new WorkEvent();
+        $event->name = Asiento::RECALCULATE_EVENT;
+        $event->value = (string)$this->subaccount->idsubcuenta;
+        $event->setParams(['fecha' => $this->exercise->fechafin, 'idsubcuenta' => $this->subaccount->idsubcuenta]);
+        $worker = new PartidaWorker();
+        $this->assertTrue($worker->run($event));
+        $this->assertSaldos([999, 150], array_merge($first, $last));
+
+        // con la fecha del primer asiento, lo recalcula todo
+        $event->setParams(['fecha' => $this->exercise->fechainicio, 'idsubcuenta' => $this->subaccount->idsubcuenta]);
+        $this->assertTrue($worker->run($event));
+        $this->assertSaldos([100, 150], array_merge($first, $last));
+    }
+
+    public function testEntryDateChangeSendsRecalculate(): void
+    {
+        $this->registerWorker();
+
+        // el primer asiento creado es el último día y el segundo, el primero
+        $late = $this->createEntry($this->exercise->fechafin, [100]);
+        $early = $this->createEntry($this->exercise->fechainicio, [50]);
+        $worker = new PartidaWorker();
+        $this->assertTrue($worker->run($this->getEvent('Model.Partida.Save', $early[0])));
+        $this->assertSaldos([50, 150], array_merge($early, $late));
+        $this->assertEmpty($this->getRecalculateEvents(), 'unexpected-recalculate-events');
+
+        // pasamos el segundo asiento al último día: ahora va detrás del primero, por número
+        $entry = $this->entries[1];
+        $entry->fecha = $this->exercise->fechafin;
+        $this->assertTrue($entry->save(), 'cant-change-entry-date');
+
+        // se ha enviado el recálculo de las dos subcuentas desde la fecha más antigua
+        $events = $this->getRecalculateEvents();
+        $this->assertCount(1, $events, 'recalculate-event-not-sent');
+        $this->assertEquals(
+            strtotime($this->exercise->fechainicio),
+            strtotime($events[0]->param('fecha')),
+            'bad-recalculate-date'
+        );
+        $this->assertCount(1, $this->getRecalculateEvents($this->counterpart), 'counterpart-event-not-sent');
+
+        // al procesarlo, los saldos siguen el nuevo orden
+        $this->assertTrue($worker->run($events[0]));
+        $this->assertSaldos([100, 150], array_merge($late, $early));
+    }
+
+    public function testRenumberSendsRecalculate(): void
+    {
+        $this->registerWorker();
+
+        // creamos dos asientos el mismo día y ponemos al primero un número mayor que el del segundo
+        $first = $this->createEntry($this->exercise->fechafin, [100]);
+        $second = $this->createEntry($this->exercise->fechafin, [50]);
+        $db = new DataBase();
+        $sql = 'UPDATE ' . Asiento::tableName() . ' SET numero = 99999999'
+            . ' WHERE idasiento = ' . $db->var2str($this->entries[0]->idasiento);
+        $this->assertTrue($db->exec($sql), 'cant-update-number');
+
+        $worker = new PartidaWorker();
+        $this->assertTrue($worker->run($this->getEvent('Model.Partida.Save', $first[0])));
+        $this->assertSaldos([50, 150], array_merge($second, $first));
+        $this->assertEmpty($this->getRecalculateEvents(), 'unexpected-recalculate-events');
+
+        // al renumerar, el primer asiento vuelve a ir delante y se envía el recálculo de la subcuenta
+        $entry = new Asiento();
+        $this->assertTrue($entry->renumber($this->exercise->codejercicio), 'cant-renumber');
+        $events = $this->getRecalculateEvents();
+        $this->assertCount(1, $events, 'recalculate-event-not-sent');
+
+        // al procesarlo, los saldos siguen el nuevo orden
+        $this->assertTrue($worker->run($events[0]));
+        $this->assertSaldos([100, 150], array_merge($first, $second));
+
+        // si se renumera de nuevo no cambia ningún número, y no se envía nada
+        foreach ($events as $event) {
+            $event->done = true;
+            $this->assertTrue($event->save());
+        }
+        $this->assertTrue($entry->renumber($this->exercise->codejercicio), 'cant-renumber-2');
+        $this->assertEmpty($this->getRecalculateEvents(), 'recalculate-sent-without-changes');
+    }
+
     protected function setUp(): void
     {
         // usamos una cuenta y dos subcuentas propias en el ejercicio actual
@@ -227,6 +318,33 @@ final class PartidaWorkerTest extends TestCase
         $event->value = (string)$line->idpartida;
         $event->setParams($line->toArray());
         return $event;
+    }
+
+    /**
+     * Devuelve los eventos de recálculo pendientes de la subcuenta.
+     *
+     * @return WorkEvent[]
+     */
+    private function getRecalculateEvents(?Subcuenta $subaccount = null): array
+    {
+        $where = [
+            Where::eq('name', Asiento::RECALCULATE_EVENT),
+            Where::eq('value', (string)($subaccount ?? $this->subaccount)->idsubcuenta),
+            Where::eq('done', false)
+        ];
+        return WorkEvent::all($where, ['id' => 'ASC'], 0, 0);
+    }
+
+    /** Otros tests vacían la lista de workers: nos aseguramos de que este esté registrado. */
+    private function registerWorker(): void
+    {
+        foreach (WorkQueue::getWorkersList() as $info) {
+            if ($info['name'] === 'PartidaWorker' && $info['event'] === Asiento::RECALCULATE_EVENT) {
+                return;
+            }
+        }
+
+        WorkQueue::addWorker('PartidaWorker', Asiento::RECALCULATE_EVENT);
     }
 
     private function setSaldo(Partida $line, float $saldo): void
