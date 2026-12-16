@@ -24,6 +24,7 @@ use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Dinamic\Model\AttachedFileRelation as DinAttachedFileRelation;
 use FacturaScripts\Dinamic\Model\Diario as DinDiario;
 use FacturaScripts\Dinamic\Model\Ejercicio as DinEjercicio;
 use FacturaScripts\Dinamic\Model\Partida as DinPartida;
@@ -115,7 +116,11 @@ class Asiento extends ModelClass
             return false;
         }
 
-        // las partidas se eliminan en onDeleteBefore()
+        // onDeleteBefore() consulta los archivos adjuntos dentro de la transacción,
+        // donde no se pueden crear tablas: nos aseguramos de que ya exista
+        new DinAttachedFileRelation();
+
+        // las partidas y las relaciones con archivos adjuntos se eliminan en onDeleteBefore()
         if (false === parent::delete()) {
             return false;
         }
@@ -368,6 +373,18 @@ class Asiento extends ModelClass
         // y no en delete(), para que se ejecuten antes las extensiones deleteBefore
         foreach ($this->getLines() as $line) {
             $line->delete();
+        }
+
+        // eliminamos las relaciones con archivos adjuntos para que no queden huérfanas.
+        // Los archivos se conservan en la biblioteca
+        $where = [
+            Where::eq('model', $this->modelClassName()),
+            Where::eq('modelid|modelcode', $this->id())
+        ];
+        foreach (DinAttachedFileRelation::all($where, [], 0, 0) as $relation) {
+            if (false === $relation->delete()) {
+                return false;
+            }
         }
 
         return parent::onDeleteBefore();
