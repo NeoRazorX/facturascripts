@@ -55,6 +55,10 @@ final class CronTest extends TestCase
         $orphanCode = $this->getTestRelation($file, 'Cliente', 'NOEXISTE99');
         $orphanId = $this->getTestRelation($file, 'Producto', '99999999');
 
+        // relaciones de clave numérica cuyo modelcode no es el id, como las de los documentos convertidos
+        $productCodeRel = $this->getTestRelation($file, 'Producto', 'REF-1', $product->idproducto);
+        $orphanCodeRel = $this->getTestRelation($file, 'Producto', 'REF-2', 99999998);
+
         // relaciones que no se pueden comprobar: modelo desconocido y código no numérico para una clave numérica
         $unknownModel = $this->getTestRelation($file, 'ModeloDePluginInexistente', '1');
         $badCode = $this->getTestRelation($file, 'Producto', 'ABC');
@@ -73,6 +77,8 @@ final class CronTest extends TestCase
         $this->assertTrue($productRel->exists(), 'product-relation-deleted');
         $this->assertFalse($orphanCode->exists(), 'orphan-code-relation-not-deleted');
         $this->assertFalse($orphanId->exists(), 'orphan-id-relation-not-deleted');
+        $this->assertTrue($productCodeRel->exists(), 'product-code-relation-deleted');
+        $this->assertFalse($orphanCodeRel->exists(), 'orphan-code-relation-not-deleted-by-id');
         $this->assertTrue($unknownModel->exists(), 'unknown-model-relation-deleted');
         $this->assertTrue($badCode->exists(), 'bad-code-relation-deleted');
         $this->assertTrue($file->exists(), 'file-deleted');
@@ -90,13 +96,13 @@ final class CronTest extends TestCase
         $this->logErrors();
     }
 
-    private function getTestRelation(AttachedFile $file, string $model, string $code): AttachedFileRelation
+    private function getTestRelation(AttachedFile $file, string $model, string $code, ?int $id = null): AttachedFileRelation
     {
         $relation = new AttachedFileRelation();
         $relation->idfile = $file->idfile;
         $relation->model = $model;
         $relation->modelcode = $code;
-        $relation->modelid = (int)$code;
+        $relation->modelid = $id ?? (int)$code;
         $this->assertTrue($relation->save(), 'relation-cant-save');
         return $relation;
     }

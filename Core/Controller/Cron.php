@@ -225,11 +225,19 @@ END;
                     continue;
                 }
 
-                // si la clave del modelo es numérica y el código no, no podemos comprobarlo
-                $code = empty($relation->modelcode) ? $relation->modelid : $relation->modelcode;
+                // si la clave del modelo es numérica usamos modelid, porque modelcode puede contener
+                // otro valor, como el código del documento. Si es de texto, usamos modelcode
                 $type = $model->getModelFields()[$model::primaryColumn()]['type'] ?? '';
-                $textKey = str_contains($type, 'char') || str_contains($type, 'text');
-                if (false === $textKey && false === is_numeric($code)) {
+                if (str_contains($type, 'char') || str_contains($type, 'text')) {
+                    $code = empty($relation->modelcode) ? $relation->modelid : $relation->modelcode;
+                } elseif (empty($relation->modelid) && is_numeric($relation->modelcode)) {
+                    $code = $relation->modelcode;
+                } else {
+                    $code = $relation->modelid;
+                }
+
+                // sin un código válido no podemos comprobarlo
+                if (empty($code)) {
                     continue;
                 }
 
