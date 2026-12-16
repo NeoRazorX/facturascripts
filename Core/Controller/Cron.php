@@ -54,6 +54,15 @@ use FacturaScripts\Dinamic\Model\WorkEvent;
  */
 class Cron implements ControllerInterface
 {
+    /** Máximo de documentos cuyo contador de archivos adjuntos se revisa en cada ejecución. */
+    const ATTACHED_RELATIONS_MAX_DOCS = 20000;
+
+    /** Máximo de segundos que se dedican en cada ejecución a revisar contadores de archivos adjuntos. */
+    const ATTACHED_RELATIONS_MAX_SECONDS = 60;
+
+    /** Archivo de MyFiles/Tmp donde se guarda el progreso de la revisión de contadores de archivos adjuntos. */
+    const ATTACHED_RELATIONS_PROGRESS_FILE = 'cron-attached-relations.json';
+
     /** Máximo de relaciones huérfanas con archivos adjuntos que se eliminan por modelo en cada ejecución. */
     const ORPHAN_RELATIONS_LIMIT = 1000;
 
@@ -425,6 +434,13 @@ END;
         }
     }
 
+    /**
+     * Actualiza el contador de archivos adjuntos de los documentos.
+     *
+     * En cada ejecución se revisan como máximo ATTACHED_RELATIONS_MAX_DOCS documentos, durante
+     * ATTACHED_RELATIONS_MAX_SECONDS segundos como mucho. El progreso se guarda en MyFiles/Tmp
+     * para continuar en la siguiente ejecución desde el último documento revisado.
+     */
     protected function updateAttachedRelations(): void
     {
         echo PHP_EOL . PHP_EOL . Tools::trans('updating-attached-relations') . ' ... ';
@@ -436,27 +452,52 @@ END;
             return;
         }
 
-        // elegimos un modelo al azar
         $models = [
             new AlbaranCliente(), new FacturaCliente(), new PedidoCliente(), new PresupuestoCliente(),
             new AlbaranProveedor(), new FacturaProveedor(), new PedidoProveedor(), new PresupuestoProveedor()
         ];
-        shuffle($models);
-        echo $models[0]->modelClassName();
-        ob_flush();
 
-        // recorremos todos los documentos
-        $limit = 100;
-        $offset = 0;
-        $orderBy = ['codigo' => 'ASC'];
-        $documents = $models[0]->all([], $orderBy, 0, $limit);
-        while (!empty($documents)) {
+        // leemos el progreso de la ejecución anterior: el modelo y el último documento revisado
+        $index = 0;
+        $lastId = 0;
+        $filePath = Tools::folder('MyFiles', 'Tmp', self::ATTACHED_RELATIONS_PROGRESS_FILE);
+        $progress = file_exists($filePath) ? json_decode(file_get_contents($filePath), true) : null;
+        foreach ($models as $num => $model) {
+            if (is_array($progress) && $model->modelClassName() === ($progress['model'] ?? '')) {
+                $index = $num;
+                $lastId = (int)($progress['lastId'] ?? 0);
+                break;
+            }
+        }
+
+        // recorremos los documentos, por orden de clave primaria, hasta agotar el límite
+        // de esta ejecución o completar una vuelta a todos los modelos
+        $checked = 0;
+        $finished = 0;
+        $start = microtime(true);
+        while ($finished < count($models)) {
+            $model = $models[$index];
+            $where = [Where::gt($model::primaryColumn(), $lastId)];
+            $documents = $model->all($where, [$model::primaryColumn() => 'ASC'], 0, 100);
+            if (empty($documents)) {
+                // modelo terminado, pasamos al siguiente
+                $index = ($index + 1) % count($models);
+                $lastId = 0;
+                ++$finished;
+                continue;
+            }
+
+            echo $model->modelClassName() . ' ';
+            ob_flush();
+
             foreach ($documents as $doc) {
-                $where = [Where::eq('model', $doc->modelClassName())];
-                $where[] = is_numeric($doc->id()) ?
-                    Where::eq('modelid|modelcode', $doc->id()) :
-                    Where::eq('modelcode', $doc->id());
+                $lastId = (int)$doc->id();
+                ++$checked;
 
+                $where = [
+                    Where::eq('model', $doc->modelClassName()),
+                    Where::eq('modelid|modelcode', $doc->id())
+                ];
                 $num = $relationModel->count($where);
                 if ($num == $doc->numdocs) {
                     continue;
@@ -468,13 +509,23 @@ END;
                         '%model%' => $doc->modelClassName(),
                         '%id%' => $doc->id()
                     ]);
-                    break;
                 }
             }
 
-            $offset += $limit;
-            $documents = $models[0]->all([], $orderBy, $offset, $limit);
+            if (
+                $checked >= static::ATTACHED_RELATIONS_MAX_DOCS ||
+                microtime(true) - $start >= static::ATTACHED_RELATIONS_MAX_SECONDS
+            ) {
+                break;
+            }
         }
+
+        // guardamos el progreso para la siguiente ejecución
+        Tools::folderCheckOrCreate(Tools::folder('MyFiles', 'Tmp'));
+        file_put_contents($filePath, json_encode([
+            'model' => $models[$index]->modelClassName(),
+            'lastId' => $lastId
+        ]));
     }
 
     protected function updateFamilies(): void
