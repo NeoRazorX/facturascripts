@@ -54,6 +54,9 @@ use FacturaScripts\Dinamic\Model\WorkEvent;
  */
 class Cron implements ControllerInterface
 {
+    /** Máximo de relaciones huérfanas con archivos adjuntos que se eliminan por modelo en cada ejecución. */
+    const ORPHAN_RELATIONS_LIMIT = 1000;
+
     public function __construct(string $className, string $url = '')
     {
     }
@@ -199,57 +202,61 @@ END;
     /**
      * Elimina las relaciones con archivos adjuntos cuyo registro ya no existe.
      * Los archivos se conservan en la biblioteca.
+     *
+     * Las huérfanas se buscan con una consulta por modelo, y se eliminan como máximo
+     * ORPHAN_RELATIONS_LIMIT por modelo en cada ejecución: el resto queda para la siguiente.
      */
     protected function removeOrphanAttachedRelations(): void
     {
-        $models = [];
-        $lastId = 0;
-        $limit = 100;
-        $orderBy = ['id' => 'ASC'];
-        $relations = AttachedFileRelation::all([Where::gt('id', $lastId)], $orderBy, 0, $limit);
-        while (!empty($relations)) {
-            foreach ($relations as $relation) {
-                $lastId = $relation->id;
-
-                // cargamos el modelo relacionado. Si no existe la clase, puede ser
-                // de un plugin desactivado: no tocamos sus relaciones
-                $name = (string)$relation->model;
-                if (false === array_key_exists($name, $models)) {
-                    $modelClass = '\\FacturaScripts\\Dinamic\\Model\\' . $name;
-                    $valid = preg_match('/^[A-Za-z0-9_]+$/', $name) && class_exists($modelClass)
-                        && method_exists($modelClass, 'loadFromCode');
-                    $models[$name] = $valid ? new $modelClass() : null;
-                }
-                $model = $models[$name];
-                if (null === $model) {
-                    continue;
-                }
-
-                // si la clave del modelo es numérica usamos modelid, porque modelcode puede contener
-                // otro valor, como el código del documento. Si es de texto, usamos modelcode
-                $type = $model->getModelFields()[$model::primaryColumn()]['type'] ?? '';
-                if (str_contains($type, 'char') || str_contains($type, 'text')) {
-                    $code = empty($relation->modelcode) ? $relation->modelid : $relation->modelcode;
-                } elseif (empty($relation->modelid) && is_numeric($relation->modelcode)) {
-                    $code = $relation->modelcode;
-                } else {
-                    $code = $relation->modelid;
-                }
-
-                // sin un código válido no podemos comprobarlo
-                if (empty($code)) {
-                    continue;
-                }
-
-                if (false === $model->loadFromCode($code) && false === $relation->delete()) {
-                    Tools::log('cron')->error('record-deleted-error', [
-                        '%model%' => $relation->modelClassName(),
-                        '%id%' => $relation->id()
-                    ]);
-                }
+        // modelos con archivos adjuntos
+        $relTable = AttachedFileRelation::tableName();
+        $rows = AttachedFileRelation::table()->select('model')->groupBy('model')->get();
+        foreach ($rows as $row) {
+            // si no existe la clase, puede ser de un plugin desactivado: no tocamos sus relaciones
+            $name = (string)$row['model'];
+            $modelClass = '\\FacturaScripts\\Dinamic\\Model\\' . $name;
+            if (
+                1 !== preg_match('/^[A-Za-z0-9_]+$/', $name) ||
+                false === class_exists($modelClass) ||
+                false === method_exists($modelClass, 'primaryColumn')
+            ) {
+                continue;
             }
 
-            $relations = AttachedFileRelation::all([Where::gt('id', $lastId)], $orderBy, 0, $limit);
+            // si la clave del modelo es numérica cruzamos por modelid, porque modelcode puede contener
+            // otro valor, como el código del documento. Si es de texto, cruzamos por modelcode
+            $model = new $modelClass();
+            $table = $modelClass::tableName();
+            $key = $table . '.' . $modelClass::primaryColumn();
+            $type = $model->getModelFields()[$modelClass::primaryColumn()]['type'] ?? '';
+            $textKey = str_contains($type, 'char') || str_contains($type, 'text');
+            $relColumn = $relTable . ($textKey ? '.modelcode' : '.modelid');
+
+            // buscamos las relaciones de este modelo sin registro. Si no tienen
+            // un código válido no podemos comprobarlas: las dejamos
+            $query = AttachedFileRelation::table()
+                ->select($relTable . '.id')
+                ->leftJoin($table, $relColumn, $key)
+                ->whereEq($relTable . '.model', $name)
+                ->whereNull($key)
+                ->limit(self::ORPHAN_RELATIONS_LIMIT);
+            if ($textKey) {
+                $query->whereNotNull($relColumn)->whereNotEq($relColumn, '');
+            } else {
+                $query->whereNotEq($relColumn, 0);
+            }
+
+            $ids = array_column($query->get(), 'id');
+            foreach (array_chunk($ids, 100) as $chunk) {
+                foreach (AttachedFileRelation::all([Where::in('id', $chunk)], [], 0, 0) as $relation) {
+                    if (false === $relation->delete()) {
+                        Tools::log('cron')->error('record-deleted-error', [
+                            '%model%' => $relation->modelClassName(),
+                            '%id%' => $relation->id()
+                        ]);
+                    }
+                }
+            }
         }
     }
 
