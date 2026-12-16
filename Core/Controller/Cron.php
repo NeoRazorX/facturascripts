@@ -196,6 +196,55 @@ END;
         Tools::log('cron')->notice('old-work-events-delete-ok');
     }
 
+    /**
+     * Elimina las relaciones con archivos adjuntos cuyo registro ya no existe.
+     * Los archivos se conservan en la biblioteca.
+     */
+    protected function removeOrphanAttachedRelations(): void
+    {
+        $models = [];
+        $lastId = 0;
+        $limit = 100;
+        $orderBy = ['id' => 'ASC'];
+        $relations = AttachedFileRelation::all([Where::gt('id', $lastId)], $orderBy, 0, $limit);
+        while (!empty($relations)) {
+            foreach ($relations as $relation) {
+                $lastId = $relation->id;
+
+                // cargamos el modelo relacionado. Si no existe la clase, puede ser
+                // de un plugin desactivado: no tocamos sus relaciones
+                $name = (string)$relation->model;
+                if (false === array_key_exists($name, $models)) {
+                    $modelClass = '\\FacturaScripts\\Dinamic\\Model\\' . $name;
+                    $valid = preg_match('/^[A-Za-z0-9_]+$/', $name) && class_exists($modelClass)
+                        && method_exists($modelClass, 'loadFromCode');
+                    $models[$name] = $valid ? new $modelClass() : null;
+                }
+                $model = $models[$name];
+                if (null === $model) {
+                    continue;
+                }
+
+                // si la clave del modelo es numérica y el código no, no podemos comprobarlo
+                $code = empty($relation->modelcode) ? $relation->modelid : $relation->modelcode;
+                $type = $model->getModelFields()[$model::primaryColumn()]['type'] ?? '';
+                $textKey = str_contains($type, 'char') || str_contains($type, 'text');
+                if (false === $textKey && false === is_numeric($code)) {
+                    continue;
+                }
+
+                if (false === $model->loadFromCode($code) && false === $relation->delete()) {
+                    Tools::log('cron')->error('record-deleted-error', [
+                        '%model%' => $relation->modelClassName(),
+                        '%id%' => $relation->id()
+                    ]);
+                }
+            }
+
+            $relations = AttachedFileRelation::all([Where::gt('id', $lastId)], $orderBy, 0, $limit);
+        }
+    }
+
     protected function restoreNotifications(): void
     {
         echo PHP_EOL . PHP_EOL . Tools::trans('restoring-notifications') . ' ... ';
@@ -245,6 +294,7 @@ END;
         $this->job('update-attached-relations')
             ->everyDayAt(0)
             ->run(function () {
+                $this->removeOrphanAttachedRelations();
                 $this->updateAttachedRelations();
             });
 
