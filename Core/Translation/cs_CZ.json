@@ -2210,6 +2210,7 @@
     "wizard-plugins": "Plugin je doplněk, který přidává nové funkce. Vyberte pluginy, které chcete aktivovat okamžitě, nebo to udělejte později z ovládacího panelu.",
     "work": "Práce",
     "work-certification": "Certifikace",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Pracovní události",
     "working-hours": "Pracovní hodiny",
     "works": "Práce",

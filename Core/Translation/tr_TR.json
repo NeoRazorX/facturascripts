@@ -2210,6 +2210,7 @@
     "wizard-plugins": "Eklentiler, yeni işlevsellikler ekleyen bileşenlerdir. Hemen etkinleştirmek istediğiniz eklentileri seçin veya daha sonra kontrol panelinden yapın.",
     "work": "İş",
     "work-certification": "Sertifika",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Çalışma etkinlikleri",
     "working-hours": "Çalışma saatleri",
     "works": "İşler",

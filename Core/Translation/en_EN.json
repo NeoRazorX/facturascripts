@@ -2210,6 +2210,7 @@
     "wizard-plugins": "A plugin adds functionality. Select the plugins you want to activate immediately, or you can do it later from the control panel.",
     "work": "Work",
     "work-certification": "Certification.",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Working events",
     "working-hours": "Work schedule",
     "works": "Works",
