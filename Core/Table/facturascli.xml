@@ -147,6 +147,10 @@
         <type>double precision</type>
     </column>
     <column>
+        <name>motivorect</name>
+        <type>character varying(20)</type>
+    </column>
+    <column>
         <name>neto</name>
         <type>double precision</type>
     </column>
@@ -189,6 +193,7 @@
     <column>
         <name>pagada</name>
         <type>boolean</type>
+        <null>NO</null>
         <default>false</default>
     </column>
     <column>
@@ -235,6 +240,7 @@
     <column>
         <name>vencida</name>
         <type>boolean</type>
+        <null>NO</null>
         <default>false</default>
     </column>
     <constraint>

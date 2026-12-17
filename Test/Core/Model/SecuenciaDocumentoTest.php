@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Test\Core\Model;
 
+use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\DataSrc\Ejercicios;
 use FacturaScripts\Core\Model\Cliente;
 use FacturaScripts\Core\Model\Ejercicio;
@@ -137,8 +138,50 @@ final class SecuenciaDocumentoTest extends TestCase
         // comprobamos que el siguiente número para la secuencia es 2
         $this->assertEquals(2, $sequence->numero, 'document-sequence-next-not-two');
 
+        // la secuencia creada usa {0NUM} con longitud 1, así que el número no se rellena con ceros
+        $this->assertEquals('PRE{EJE}{SERIE}{0NUM}', $sequence->patron, 'document-sequence-bad-default-pattern');
+        $this->assertEquals(1, $sequence->longnumero, 'document-sequence-bad-default-longnumero');
+        $this->assertEquals('PRE' . $doc->codejercicio . $doc->codserie . '1', $doc->codigo, 'document-bad-codigo');
+
         // eliminamos
         $this->assertTrue($doc->delete(), 'document-cant-delete');
+        $this->assertTrue($sequence->delete(), 'document-sequence-cant-delete');
+        $this->assertTrue($customer->getDefaultAddress()->delete(), 'address-cant-delete');
+        $this->assertTrue($customer->delete(), 'customer-cant-delete');
+    }
+
+    public function testDefaultPatternUsesLongnumero(): void
+    {
+        // los valores por defecto de una secuencia nueva
+        $sequence = new SecuenciaDocumento();
+        $this->assertEquals(1, $sequence->longnumero, 'document-sequence-bad-default-longnumero');
+        $this->assertEquals('{EJE}{SERIE}{0NUM}', $sequence->patron, 'document-sequence-bad-default-pattern');
+
+        // eliminamos todas las secuencias de PresupuestoCliente
+        $this->deleteSequences($sequence);
+
+        // creamos un cliente
+        $customer = $this->getRandomCustomer();
+        $this->assertTrue($customer->save(), 'customer-cant-save');
+
+        // el primer presupuesto crea la secuencia con el patrón por defecto
+        $doc1 = new PresupuestoCliente();
+        $doc1->setSubject($customer);
+        $this->assertTrue($doc1->save(), 'document-cant-save');
+        $this->assertTrue($sequence->loadWhereEq('tipodoc', 'PresupuestoCliente'), 'document-sequence-not-created');
+
+        // al aumentar la longitud, los siguientes códigos se rellenan con ceros
+        $sequence->longnumero = 6;
+        $this->assertTrue($sequence->save(), 'document-sequence-cant-save');
+
+        $doc2 = new PresupuestoCliente();
+        $doc2->setSubject($customer);
+        $this->assertTrue($doc2->save(), 'document-cant-save');
+        $this->assertEquals('PRE' . $doc2->codejercicio . $doc2->codserie . '000002', $doc2->codigo, 'document-bad-codigo');
+
+        // eliminamos
+        $this->assertTrue($doc2->delete(), 'document-cant-delete');
+        $this->assertTrue($doc1->delete(), 'document-cant-delete');
         $this->assertTrue($sequence->delete(), 'document-sequence-cant-delete');
         $this->assertTrue($customer->getDefaultAddress()->delete(), 'address-cant-delete');
         $this->assertTrue($customer->delete(), 'customer-cant-delete');
@@ -592,6 +635,26 @@ final class SecuenciaDocumentoTest extends TestCase
         $this->assertFalse($sequence->save());
     }
 
+    public function testHtmlOnTipodoc(): void
+    {
+        // creamos una secuencia con html en el tipo de documento
+        $sequence = new SecuenciaDocumento();
+        $sequence->codserie = 'A';
+        $sequence->idempresa = 1;
+        $sequence->longnumero = 6;
+        $sequence->numero = 1;
+        $sequence->patron = '{SERIE}{NUM}';
+        $sequence->tipodoc = '<test>';
+        $sequence->usarhuecos = false;
+        $this->assertTrue($sequence->save(), 'document-sequence-cant-save');
+
+        // comprobamos que el html se ha escapado
+        $this->assertEquals('&lt;test&gt;', $sequence->tipodoc, 'html-not-escaped-on-tipodoc');
+
+        // eliminamos
+        $this->assertTrue($sequence->delete(), 'document-sequence-cant-delete');
+    }
+
     public function testDisablePatternTest(): void
     {
         // creamos una empresa
@@ -869,12 +932,70 @@ final class SecuenciaDocumentoTest extends TestCase
         $this->assertTrue($company->delete(), 'company-cant-delete');
     }
 
+    public function testGapsWarningUsesCompanyCountry(): void
+    {
+        // el país predeterminado no es España
+        $defaultCountry = Tools::settings('default', 'codpais');
+        Tools::settingsSet('default', 'codpais', 'PRT');
+
+        // creamos una empresa española y otra portuguesa
+        $companyEsp = $this->getRandomCompany();
+        $companyEsp->codpais = 'ESP';
+        $this->assertTrue($companyEsp->save(), 'company-cant-save');
+
+        $companyPrt = $this->getRandomCompany();
+        $companyPrt->codpais = 'PRT';
+        $this->assertTrue($companyPrt->save(), 'company-cant-save');
+
+        // creamos una serie
+        $serie = $this->getRandomSerie();
+        $this->assertTrue($serie->save(), 'serie-cant-save');
+
+        // secuencia de facturas sin huecos en la empresa española: debe avisar
+        $sequence = new SecuenciaDocumento();
+        $sequence->codserie = $serie->codserie;
+        $sequence->idempresa = $companyEsp->idempresa;
+        $sequence->longnumero = 6;
+        $sequence->numero = 1;
+        $sequence->patron = 'FAC{EJE}{SERIE}{0NUM}';
+        $sequence->tipodoc = 'FacturaCliente';
+        $sequence->usarhuecos = false;
+        MiniLog::clear();
+        $this->assertTrue($sequence->save(), 'document-sequence-cant-save');
+        $this->assertTrue($this->hasGapsWarning(), 'gaps-warning-not-shown-for-spanish-company');
+
+        // en la empresa portuguesa no debe avisar, aunque el país predeterminado sea España
+        Tools::settingsSet('default', 'codpais', 'ESP');
+        $sequence->idempresa = $companyPrt->idempresa;
+        MiniLog::clear();
+        $this->assertTrue($sequence->save(), 'document-sequence-cant-save');
+        $this->assertFalse($this->hasGapsWarning(), 'gaps-warning-shown-for-foreign-company');
+
+        // eliminamos
+        Tools::settingsSet('default', 'codpais', $defaultCountry);
+        $this->assertTrue($sequence->delete(), 'document-sequence-cant-delete');
+        $this->assertTrue($serie->delete(), 'serie-cant-delete');
+        $this->assertTrue($companyEsp->delete(), 'company-cant-delete');
+        $this->assertTrue($companyPrt->delete(), 'company-cant-delete');
+    }
+
     private function deleteSequences(SecuenciaDocumento $sequence): void
     {
         $where = [Where::eq('tipodoc', 'PresupuestoCliente')];
         foreach ($sequence->all($where, [], 0, 0) as $sec) {
             $this->assertTrue($sec->delete(), 'document-sequence-cant-delete');
         }
+    }
+
+    private function hasGapsWarning(): bool
+    {
+        foreach (MiniLog::read('master', ['error']) as $item) {
+            if ($item['original'] === 'use-holes-invoices-esp') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected function tearDown(): void

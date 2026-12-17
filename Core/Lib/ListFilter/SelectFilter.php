@@ -86,19 +86,21 @@ class SelectFilter extends BaseFilter
         foreach ($this->values as $key => $data) {
             if ($data instanceof CodeModel) {
                 $extra = ('' != $this->value && $data->code == $this->value) ? ' selected=""' : '';
-                $html .= '<option value="' . $data->code . '"' . $extra . '>' . $data->description . '</option>';
+                $html .= '<option value="' . $this->escapeHtml($data->code) . '"' . $extra . '>'
+                    . $this->escapeHtml($data->description) . '</option>';
                 continue;
             }
 
             if (is_array($data) && array_key_exists('code', $data) && array_key_exists('description', $data)) {
                 $extra = ('' != $this->value && $data['code'] == $this->value) ? ' selected=""' : '';
-                $html .= '<option value="' . $data['code'] . '"' . $extra . '>' . $data['description'] . '</option>';
+                $html .= '<option value="' . $this->escapeHtml($data['code']) . '"' . $extra . '>'
+                    . $this->escapeHtml($data['description']) . '</option>';
                 continue;
             }
 
             if (is_string($data)) {
                 $extra = ('' != $this->value && $key == $this->value) ? ' selected=""' : '';
-                $html .= '<option value="' . $key . '"' . $extra . '>' . $data . '</option>';
+                $html .= '<option value="' . $this->escapeHtml($key) . '"' . $extra . '>' . $this->escapeHtml($data) . '</option>';
             }
         }
 

@@ -24,6 +24,7 @@ use FacturaScripts\Core\DataSrc\Divisas;
 use FacturaScripts\Core\Lib\Calculator;
 use FacturaScripts\Core\Model\AlbaranProveedor;
 use FacturaScripts\Core\Model\Divisa;
+use FacturaScripts\Core\Model\Ejercicio;
 use FacturaScripts\Core\Model\Producto;
 use FacturaScripts\Core\Model\ProductoProveedor;
 use FacturaScripts\Core\Model\Proveedor;
@@ -180,6 +181,35 @@ final class ProductoProveedorTest extends TestCase
     }
 
     /**
+     * Comprobamos que con el ajuste updatesupplierprices desactivado no se crea
+     * el ProductoProveedor. Los ajustes se guardan como texto, así que al desmarcar
+     * la casilla el valor es una cadena vacía, no false.
+     */
+    public function testItDoesNotCreateWhenUpdateSupplierPricesIsDisabled(): void
+    {
+        foreach (['', '0', false] as $value) {
+            Tools::settingsSet('default', 'updatesupplierprices', $value);
+
+            [$subject, $product, $doc] = $this->getAlbaranConLineaProducto();
+            $this->assertCount(1, $doc->getLines());
+
+            $where = [
+                Where::eq('referencia', $product->referencia),
+                Where::eq('codproveedor', $subject->codproveedor),
+            ];
+            $this->assertEquals(0, ProductoProveedor::count($where), 'value: ' . var_export($value, true));
+
+            // eliminamos
+            $this->assertTrue($doc->delete());
+            $this->assertTrue($subject->getDefaultAddress()->delete());
+            $this->assertTrue($subject->delete());
+            $this->assertTrue($product->delete());
+        }
+
+        Tools::settingsSet('default', 'updatesupplierprices', true);
+    }
+
+    /**
      * Comprobamos que si un Albarán tiene una fecha futura (por error del usuario),
      * el ProductoProveedor no guarda una fecha de actualización en el futuro.
      * De lo contrario, una compra posterior con fecha correcta quedaría bloqueada
@@ -203,6 +233,11 @@ final class ProductoProveedorTest extends TestCase
         $doc = new AlbaranProveedor();
         $doc->setSubject($subject);
         $doc->fecha = $futureDate;
+
+        // al guardar se crea el ejercicio de esa fecha si no existe: lo anotamos para eliminarlo al terminar
+        $futureExercise = new Ejercicio();
+        $futureExercise->idempresa = $doc->idempresa;
+        $exerciseExisted = $futureExercise->loadFromDate($futureDate, false, false);
         $this->assertTrue($doc->save());
 
         // añadimos el producto con un precio alto
@@ -267,6 +302,13 @@ final class ProductoProveedorTest extends TestCase
         $this->assertTrue($subject->delete());
         $this->assertTrue($product->delete());
         $this->assertTrue(ProductoProveedor::deleteWhere([]));
+
+        // eliminamos el ejercicio futuro si lo ha creado este test,
+        // para no dejar ocupado el año siguiente a otros tests (EjercicioTest)
+        if (false === $exerciseExisted) {
+            $this->assertTrue($futureExercise->loadFromDate($futureDate, false, false));
+            $this->assertTrue($futureExercise->delete());
+        }
     }
 
     /**

@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -151,6 +151,18 @@ abstract class BaseFilter
      */
     protected function assets()
     {
+    }
+
+    /**
+     * Escapa un valor para pintarlo en el html, tanto en un atributo como en el texto.
+     * Decodifica primero para no escapar dos veces lo que ya se guardó escapado.
+     *
+     * @param mixed $value
+     */
+    protected function escapeHtml($value): string
+    {
+        $decoded = html_entity_decode((string)$value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return htmlspecialchars($decoded, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
     /**

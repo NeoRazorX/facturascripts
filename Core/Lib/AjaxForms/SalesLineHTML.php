@@ -164,7 +164,7 @@ class SalesLineHTML
     {
         self::$num++;
         $idlinea = $line->idlinea ?? 'n' . self::$num;
-        return '<div class="container-fluid fs-line"><div class="row g-2 align-items-center border-bottom pb-3 pb-lg-0">'
+        return '<div class="container-fluid fs-line"><div class="row g-2 align-items-end align-items-lg-center border-bottom pb-3 pb-lg-0">'
             . self::renderField($idlinea, $line, $model, 'referencia')
             . self::renderField($idlinea, $line, $model, 'descripcion')
             . self::renderField($idlinea, $line, $model, 'cantidad')
@@ -187,7 +187,7 @@ class SalesLineHTML
         $line->dtopor2 = (float)$formData['dtopor2_' . $id];
         $line->descripcion = $formData['descripcion_' . $id];
         $line->excepcioniva = $formData['excepcioniva_' . $id] ?? null;
-        $line->irpf = (float)($formData['irpf_' . $id] ?? '0');
+        $line->setRetention($formData['codretencion_' . $id] ?? null);
         $line->mostrar_cantidad = (bool)($formData['mostrar_cantidad_' . $id] ?? '0');
         $line->mostrar_precio = (bool)($formData['mostrar_precio_' . $id] ?? '0');
         $line->salto_pagina = (bool)($formData['salto_pagina_' . $id] ?? '0');
@@ -219,7 +219,6 @@ class SalesLineHTML
             return '<div class="col-sm-2 col-lg-1 order-3">'
                 . '<div class="d-lg-none mt-2 small">' . Tools::trans('quantity') . '</div>'
                 . '<div class="input-group input-group-sm">'
-                . self::cantidadRestante($line, $model)
                 . '<input type="number" class="form-control text-lg-end border-0" value="' . $line->cantidad . '" disabled=""/>'
                 . '</div>'
                 . '</div>';
@@ -228,45 +227,29 @@ class SalesLineHTML
         return '<div class="col-sm-2 col-lg-1 order-3">'
             . '<div class="d-lg-none mt-2 small">' . Tools::trans('quantity') . '</div>'
             . '<div class="input-group input-group-sm">'
-            . self::cantidadRestante($line, $model)
             . '<input type="number" name="cantidad_' . $idlinea . '" value="' . $line->cantidad
             . '" class="form-control text-lg-end border-0 doc-line-qty" onkeyup="return ' . $jsFunc . '(\'recalculate-line\', \'0\', event);"/>'
-            . self::cantidadStock($line, $model)
+            . self::cantidadEstado($line, $model, self::cantidadStock($line, $model))
             . '</div>'
             . '</div>';
     }
 
-    private static function cantidadStock(SalesDocumentLine $line, SalesDocument $model): string
+    /**
+     * Devuelve el stock del producto de la línea en el almacén del documento, o null si
+     * no se debe mostrar: líneas sin referencia, facturas, documentos no editables y
+     * productos sin control de stock.
+     */
+    private static function cantidadStock(SalesDocumentLine $line, SalesDocument $model): ?Stock
     {
-        $html = '';
         if (empty($line->referencia) || $line->modelClassName() === 'LineaFacturaCliente' || false === $model->editable) {
-            return $html;
+            return null;
         }
 
-        $product = $line->getProducto();
-        if ($product->nostock) {
-            return $html;
+        if ($line->getProducto()->nostock) {
+            return null;
         }
 
-        // buscamos el stock de este producto en este almacén
-        $stock = self::$stocks[$line->referencia] ?? new Stock();
-        switch ($line->actualizastock) {
-            case -1:
-            case -2:
-                $html = $stock->disponible > 0 ?
-                    '<a href="' . $stock->url() . '" target="_Blank" class="btn btn-outline-success">' . $stock->disponible . '</a>' :
-                    '<a href="' . $stock->url() . '" target="_Blank" class="btn btn-outline-danger">' . $stock->disponible . '</a>';
-                break;
-
-            default:
-                $html = $line->cantidad <= $stock->cantidad ?
-                    '<a href="' . $stock->url() . '" target="_Blank" class="btn btn-outline-success">' . $stock->cantidad . '</a>' :
-                    '<a href="' . $stock->url() . '" target="_Blank" class="btn btn-outline-danger">' . $stock->cantidad . '</a>';
-                break;
-        }
-
-        return empty($html) ? $html :
-            '<div class="input-group-prepend" title="' . Tools::trans('stock') . '">' . $html . '</div>';
+        return self::$stocks[$line->referencia] ?? new Stock();
     }
 
     private static function coste(string $idlinea, SalesDocumentLine $line, SalesDocument $model, string $field): string
@@ -318,14 +301,14 @@ class SalesLineHTML
     {
         if (false === $model->editable) {
             return '<div class="col-sm col-lg-1 order-4">'
-                . '<span class="d-lg-none small">' . Tools::trans('price') . '</span>'
+                . '<div class="d-lg-none mt-2 small">' . Tools::trans('price') . '</div>'
                 . '<input type="number" value="' . $line->pvpunitario . '" class="form-control form-control-sm text-lg-end border-0" disabled/>'
                 . '</div>';
         }
 
         $attributes = 'name="pvpunitario_' . $idlinea . '" onkeyup="return ' . $jsFunc . '(\'recalculate-line\', \'0\', event);"';
         return '<div class="col-sm col-lg-1 order-4">'
-            . '<span class="d-lg-none small">' . Tools::trans('price') . '</span>'
+            . '<div class="d-lg-none mt-2 small">' . Tools::trans('price') . '</div>'
             . '<input type="number" ' . $attributes . ' value="' . $line->pvpunitario . '" class="form-control form-control-sm text-lg-end border-0"/>'
             . '</div>';
     }

@@ -87,10 +87,19 @@ class EditAgente extends ComercialContactController
             ->setSettings('btnNew', false);
     }
 
+    /**
+     * Crea la pestaña de un tipo de documento de venta del agente (albaranes, pedidos o presupuestos).
+     * Los documentos pueden ser de clientes distintos, por eso se mantiene la columna del cliente.
+     *
+     * @param string $viewName
+     * @param string $model
+     * @param string $label
+     */
     protected function createDocumentView(string $viewName, string $model, string $label): void
     {
-        $this->createCustomerListView($viewName, $model, $label)
-            ->setSettings('btnPrint', true);
+        $this->createCustomerListView($viewName, $model, $label, false)
+            ->setSettings('btnPrint', true)
+            ->setSettings('group', 'sales');
 
         // agrupamos las acciones en un dropdown
         $this->tab($viewName)->addButtonGroup([
@@ -111,10 +120,17 @@ class EditAgente extends ComercialContactController
             ->setSettings('btnNew', false);
     }
 
+    /**
+     * Crea la pestaña de facturas de venta del agente.
+     * Las facturas pueden ser de clientes distintos, por eso se mantiene la columna del cliente.
+     *
+     * @param string $viewName
+     */
     protected function createInvoiceView(string $viewName): void
     {
-        $this->createCustomerListView($viewName, 'FacturaCliente', 'invoices')
-            ->setSettings('btnPrint', true);
+        $this->createCustomerListView($viewName, 'FacturaCliente', 'invoices', false)
+            ->setSettings('btnPrint', true)
+            ->setSettings('group', 'sales');
 
         // agrupamos las acciones de facturas en un dropdown
         $this->tab($viewName)->addButtonGroup([

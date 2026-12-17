@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -20,8 +20,10 @@
 namespace FacturaScripts\Core\Template;
 
 use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Contract\ControllerInterface;
+use FacturaScripts\Core\Internal\RateLimiter;
 use FacturaScripts\Core\KernelException;
 use FacturaScripts\Core\Request;
 use FacturaScripts\Core\Response;
@@ -36,7 +38,10 @@ abstract class ApiController implements ControllerInterface
     const API_VERSION = 3;
     const INCIDENT_EXPIRATION_TIME = 600;
     const IP_LIST = 'api-ip-list';
+    const LOG_CONTEXT_KEY = 'idapikey';
     const MAX_INCIDENT_COUNT = 5;
+    const RATE_LIMIT_PREFIX = 'api-';
+    const RATE_LIMIT_WINDOW = 60;
 
     /** @var ApiKey */
     protected $apiKey;
@@ -101,9 +106,16 @@ abstract class ApiController implements ControllerInterface
             throw new KernelException('InvalidApiToken', Tools::trans('auth-token-invalid'));
         }
 
-        // actualizamos la última actividad de la API key
-        if ($this->apiKey->id && false === $this->apiKey->fullaccess) {
-            $this->apiKey->updateActivity(Session::getClientIp());
+        // identificamos la API key en el contexto de los mensajes del log de esta petición
+        // (la clave de config.php no tiene registro)
+        MiniLog::setContext(self::LOG_CONTEXT_KEY, $this->apiKey->id ? (string)$this->apiKey->id : 'config');
+
+        // comprobamos el límite de peticiones por minuto
+        $this->checkRateLimit();
+
+        // actualizamos la última actividad de la API key (la clave de config.php no tiene registro)
+        if ($this->apiKey->id) {
+            $this->apiKey->updateActivity(Session::getClientIp(), $this->request->userAgent());
         }
 
         // comprobamos los permisos
@@ -118,7 +130,9 @@ abstract class ApiController implements ControllerInterface
         if (empty($version)) {
             throw new KernelException('MissingApiVersion', Tools::trans('api-version-not-found'));
         }
-        if ($version != self::API_VERSION) {
+        // comparación estricta: 03, 3.0 o +3 no encajan con las rutas de los controladores
+        // propios de cada recurso y acabarían en el controlador genérico
+        if ($version !== (string)self::API_VERSION) {
             throw new KernelException('InvalidApiVersion', Tools::trans('api-version-invalid'));
         }
 
@@ -140,6 +154,32 @@ abstract class ApiController implements ControllerInterface
         }
 
         return $this->dataBase;
+    }
+
+    /**
+     * Lanza el error ApiRateLimitExceeded si la API key ha superado el máximo de peticiones
+     * por minuto definido en la constante FS_API_RATE_LIMIT del config.php. Sin constante,
+     * o con un valor menor que 1, no hay límite.
+     *
+     * El código de la excepción indica los segundos que faltan para poder volver a intentarlo.
+     */
+    private function checkRateLimit(): void
+    {
+        $limit = (int)Tools::config('api_rate_limit', 0);
+        if ($limit < 1) {
+            return;
+        }
+
+        $key = self::RATE_LIMIT_PREFIX . ($this->apiKey->id ? 'key-' . $this->apiKey->id : 'config');
+        if (RateLimiter::attempt($key, $limit, self::RATE_LIMIT_WINDOW)) {
+            return;
+        }
+
+        throw new KernelException(
+            'ApiRateLimitExceeded',
+            Tools::trans('api-rate-limit-exceeded'),
+            RateLimiter::retryAfter($key, self::RATE_LIMIT_WINDOW)
+        );
     }
 
     private function clientHasManyIncidents(): bool
@@ -229,8 +269,9 @@ abstract class ApiController implements ControllerInterface
             return false;
         }
 
-        if ($token === Tools::config('api_key')) {
-            $this->apiKey->apikey = Tools::config('api_key');
+        $configKey = (string)Tools::config('api_key', '');
+        if ($configKey !== '' && hash_equals($configKey, $token)) {
+            $this->apiKey->apikey = $configKey;
             $this->apiKey->fullaccess = true;
             return true;
         }

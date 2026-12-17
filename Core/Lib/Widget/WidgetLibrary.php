@@ -58,7 +58,7 @@ class WidgetLibrary extends BaseWidget
 
         if ($this->readonly()) {
             return '<div class="mb-3">'
-                . '<input type="hidden" id="' . $this->id . '" name="' . $this->fieldname . '" value="' . $this->value . '">'
+                . '<input type="hidden" id="' . $this->id . '" name="' . $this->fieldname . '" value="' . $this->escapeHtml($this->value) . '">'
                 . $labelHtml
                 . '<a href="' . $file->url() . '" class="btn w-100 btn-outline-secondary">'
                 . '<i class="' . $icon . ' fa-fw"></i> ' . ($file->filename ? $file->shortFileName() : Tools::trans('select'))
@@ -68,7 +68,7 @@ class WidgetLibrary extends BaseWidget
         }
 
         return '<div class="mb-3" id="' . $this->id . '">'
-            . '<input type="hidden" class="input-hidden" name="' . $this->fieldname . '" value="' . $this->value . '">'
+            . '<input type="hidden" class="input-hidden" name="' . $this->fieldname . '" value="' . $this->escapeHtml($this->value) . '">'
             . $labelHtml
             . '<a href="#" class="btn w-100 btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modal_' . $this->id . '">'
             . '<i class="' . $icon . ' fa-fw"></i> '
@@ -108,7 +108,7 @@ class WidgetLibrary extends BaseWidget
     protected function assets(): void
     {
         $route = Tools::config('route');
-        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetLibrary.js?v=' . Tools::date());
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetLibrary.js');
     }
 
     /**
@@ -186,7 +186,11 @@ class WidgetLibrary extends BaseWidget
                 . '</a>'
                 . '</div>';
 
-            $js = "widgetLibrarySelect('" . $id . "', '" . $file->idfile . "', '" . $file->shortFileName() . "');";
+            $js = $this->jsCall('widgetLibrarySelect', [
+                (string)$id,
+                (string)$file->idfile,
+                html_entity_decode($file->shortFileName(), ENT_QUOTES | ENT_HTML5, 'UTF-8')
+            ]);
 
             if ($file->isImage()) {
                 $html .= '<div class="d-flex">'
@@ -235,6 +239,22 @@ class WidgetLibrary extends BaseWidget
         return new AttachedFile();
     }
 
+    /**
+     * Devuelve una llamada JavaScript lista para un atributo HTML como onclick.
+     * Codifica los argumentos como cadenas JavaScript y después escapa el resultado,
+     * ya que el navegador decodifica las entidades del atributo antes de ejecutarlo.
+     */
+    protected function jsCall(string $function, array $args): string
+    {
+        $flags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE
+            | JSON_INVALID_UTF8_SUBSTITUTE;
+        $params = array_map(function ($arg) use ($flags) {
+            return json_encode($arg, $flags);
+        }, $args);
+
+        return htmlspecialchars($function . '(' . implode(', ', $params) . ');', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
     protected function renderQueryFilter(): string
     {
         return '<div class="input-group mb-2">'
@@ -267,7 +287,7 @@ class WidgetLibrary extends BaseWidget
             . '<div class="col-6">' . $this->renderSortFilter() . '</div>'
             . '</div>'
             . '<div id="list_' . $this->id . '" class="row g-3 pt-3">'
-            . $this->renderFileList([], $this->value, $this->id)
+            . $this->renderFileList([], is_numeric($this->value) ? (int)$this->value : null, $this->id)
             . '</div>'
             . '</div>'
             . '<div class="modal-footer flex-column align-items-stretch p-3">'

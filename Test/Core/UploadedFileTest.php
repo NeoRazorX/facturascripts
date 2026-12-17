@@ -321,6 +321,53 @@ final class UploadedFileTest extends TestCase
         }
     }
 
+    public function testIsValidRejectsBlockedExtensionsWithTrailingCharacters(): void
+    {
+        // los espacios, caracteres de control y puntos finales desaparecen al guardar el fichero
+        $fileNames = [
+            'shell.php ', 'shell.php  ', "shell.php\t", "shell.php\n", "shell.php\0", 'shell.PHP ', 'shell.phtml ',
+            'shell.php5 ', 'shell.php.', 'shell.php. .', '.htaccess ', 'uploads/shell.php '
+        ];
+        foreach ($fileNames as $fileName) {
+            $this->assertTrue(UploadedFile::isBlockedFileName($fileName), json_encode($fileName));
+
+            $file = new UploadedFile([
+                'name' => $fileName,
+                'error' => UPLOAD_ERR_OK,
+                'tmp_name' => $this->tempFile,
+                'test' => true
+            ]);
+            $this->assertFalse($file->isValid(), json_encode($fileName));
+        }
+
+        foreach (['document.pdf ', 'php.txt', 'notes.php.txt', 'php', ''] as $fileName) {
+            $this->assertFalse(UploadedFile::isBlockedFileName($fileName), json_encode($fileName));
+        }
+    }
+
+    public function testGetClientOriginalNameTrimsWhitespace(): void
+    {
+        $file = new UploadedFile(['name' => ' document.pdf ']);
+        $this->assertSame('document.pdf', $file->getClientOriginalName());
+    }
+
+    public function testMoveRejectsBlockedDestinyName(): void
+    {
+        // el nombre de destino también se comprueba, aunque el nombre original sea válido
+        foreach (['shell.php', 'shell.php ', 'shell.phtml.'] as $destinyName) {
+            $file = new UploadedFile([
+                'name' => 'document.txt',
+                'error' => UPLOAD_ERR_OK,
+                'tmp_name' => $this->tempFile,
+                'test' => true
+            ]);
+
+            $this->assertFalse($file->move(sys_get_temp_dir(), $destinyName), json_encode($destinyName));
+            $this->assertFalse($file->moveTo(sys_get_temp_dir() . '/' . $destinyName), json_encode($destinyName));
+            $this->assertFileExists($this->tempFile);
+        }
+    }
+
     public function testIsValidImageWithValidGif(): void
     {
         $imageFile = $this->tempDir . '/test-image.gif';

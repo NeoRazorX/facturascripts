@@ -30,7 +30,6 @@ use FacturaScripts\Core\Model\Cliente;
 use FacturaScripts\Core\Model\Contacto;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Tools;
-use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\Pais;
 
 /**
@@ -108,6 +107,11 @@ class SalesHeaderHTML
             if (isset($formData[$key])) {
                 $model->{$key} = empty($formData[$key]) ? null : $formData[$key];
             }
+        }
+
+        // motivo de la rectificación: solo lo tienen las facturas
+        if (isset($formData['motivorect']) && $model->hasColumn('motivorect')) {
+            $model->motivorect = empty($formData['motivorect']) ? null : $formData['motivorect'];
         }
 
         if (false === isset($formData['idcontactofact'], $formData['idcontactoenv'])) {
@@ -206,19 +210,15 @@ class SalesHeaderHTML
     {
         $list = '';
         $dataList = '';
-        $attributes = $model->editable && (empty($model->idcontactofact) || empty($model->direccion)) ?
+        $editable = $model->editable && (empty($model->idcontactofact) || empty($model->direccion));
+        $attributes = $editable ?
             'name="ciudad" maxlength="' . $maxlength . '" autocomplete="off"' :
             'disabled=""';
 
-        if ($model->editable) {
-            // pre-cargamos listado de ciudades
-            $list = 'list="ciudades"';
-            $dataList = '<datalist id="ciudades">';
-
-            foreach (Ciudad::all([], ['ciudad' => 'ASC'], 0, 0) as $ciudad) {
-                $dataList .= '<option value="' . $ciudad->ciudad . '">' . $ciudad->ciudad . '</option>';
-            }
-            $dataList .= '</datalist>';
+        if ($editable) {
+            // las sugerencias se piden al escribir, con la acción find-city
+            $list = 'list="ciudades" oninput="return documentCitySearch(this);"';
+            $dataList = '<datalist id="ciudades"></datalist>';
         }
 
         return '<div class="col-sm-' . $size . '">'
@@ -392,6 +392,7 @@ class SalesHeaderHTML
             . self::renderField($model, 'fechadevengo')
             . self::renderField($model, 'hora')
             . self::renderField($model, 'operacion')
+            . self::renderField($model, 'motivorect')
             . self::renderField($model, 'femail')
             . self::renderField($model, 'coddivisa')
             . self::renderField($model, 'tasaconv')
@@ -622,6 +623,9 @@ class SalesHeaderHTML
 
             case 'numero2':
                 return self::numero2($model);
+
+            case 'motivorect':
+                return self::motivorect($model);
 
             case 'operacion':
                 return self::operacion($model);

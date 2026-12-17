@@ -27,6 +27,19 @@ use Throwable;
  */
 final class CrashReport
 {
+    /**
+     * Indica si se pueden mostrar los botones de desactivar plugins y reconstruir, que incluyen el token de Deploy.
+     * Solo se muestran a un administrador con sesión válida o a quien accede desde la propia máquina.
+     */
+    public static function canShowDeployButtons(): bool
+    {
+        if (Tools::config('disable_deploy_actions', false)) {
+            return false;
+        }
+
+        return self::isLocalRequest() || self::hasAdminSession();
+    }
+
     public static function getErrorFragment(string $file, int $line, int $linesToShow = 10, bool $html = false): string
     {
         if (!is_readable($file)) {
@@ -67,11 +80,12 @@ final class CrashReport
 
     public static function getErrorInfo($code, string $message, string $file, int $line): array
     {
-        // calculamos un hash para el error, de forma que en la web podamos dar respuesta automáticamente
         $errorUrl = parse_url($_SERVER["REQUEST_URI"] ?? '', PHP_URL_PATH);
         $errorMessage = self::formatErrorMessage($message);
-        $errorFile = str_replace(FS_FOLDER, '', $file);
-        $errorHash = md5($code . $errorFile . $line . $errorMessage);
+        $errorFile = self::removeFolder($file);
+
+        // calculamos un hash para el error, de forma que en la web podamos dar respuesta automáticamente
+        $errorHash = md5($code . $errorFile . $line . self::getHashMessage($message));
         $reportUrl = 'https://facturascripts.com/errores/' . $errorHash;
         $reportQr = 'https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=' . urlencode($reportUrl);
 
@@ -111,10 +125,24 @@ final class CrashReport
         register_shutdown_function('FacturaScripts\Core\CrashReport::shutdown');
     }
 
+    /**
+     * Indica si un error de PHP es fatal y debe mostrar la pantalla de error.
+     * Los avisos, notificaciones y deprecaciones (también los de usuario, como los que lanzan
+     * Twig o symfony/deprecation-contracts con trigger_error) no detienen la ejecución.
+     */
+    public static function isFatalError(int $type): bool
+    {
+        $nonFatal = [
+            E_WARNING, E_NOTICE, E_DEPRECATED, E_CORE_ERROR, E_CORE_WARNING,
+            E_USER_WARNING, E_USER_NOTICE, E_USER_DEPRECATED,
+        ];
+
+        return false === in_array($type, $nonFatal, true);
+    }
+
     public static function newToken(): string
     {
-        $seed = Tools::config('db_name') . Tools::config('db_user') . Tools::config('db_password');
-        return md5($seed . date('Y-m-d H'));
+        return AppKey::sign('crash-report', date('Y-m-d H'));
     }
 
     public static function save(array $info): void
@@ -140,7 +168,7 @@ final class CrashReport
     public static function shutdown(): void
     {
         $error = error_get_last();
-        if (!isset($error) || in_array($error['type'], [E_WARNING, E_NOTICE, E_DEPRECATED, E_CORE_ERROR, E_CORE_WARNING])) {
+        if (!isset($error) || false === self::isFatalError($error['type'])) {
             return;
         }
 
@@ -168,7 +196,14 @@ final class CrashReport
 
     public static function validateToken(string $token): bool
     {
-        return $token === self::newToken();
+        // aceptamos también el token de la hora anterior, por si ha cambiado la hora desde que se mostró
+        foreach (['now', '-1 hour'] as $time) {
+            if (AppKey::verify('crash-report', date('Y-m-d H', strtotime($time)), $token)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function canShowDebugInfo(): bool
@@ -176,30 +211,10 @@ final class CrashReport
         return Tools::config('debug', false);
     }
 
-    private static function canShowDeployButtons(): bool
-    {
-        if (Tools::config('disable_deploy_actions', false)) {
-            return false;
-        }
-
-        // comprobamos si existen las cookies de login
-        if (isset($_COOKIE['fsNick']) && isset($_COOKIE['fsLogkey'])) {
-            return true;
-        }
-
-        // si el dominio es localhost, también mostramos los botones
-        $host = $_SERVER['HTTP_HOST'] ?? '';
-        if (strpos($host, 'localhost') !== false) {
-            return true;
-        }
-
-        return false;
-    }
-
     private static function formatErrorMessage(string $message): string
     {
         // quitamos el folder de las rutas
-        $message = str_replace(FS_FOLDER, '', $message);
+        $message = self::removeFolder($message);
 
         // partimos por la traza
         $messageParts = explode("Stack trace:", $message);
@@ -251,6 +266,13 @@ final class CrashReport
         $html .= '</div>';
 
         return $html;
+    }
+
+    private static function getHashMessage(string $message): string
+    {
+        // descartamos la traza: cambia según desde dónde se llegue al error y lleva datos de cada instalación
+        $messageParts = explode('Stack trace:', str_replace("\r\n", "\n", self::removeFolder($message)));
+        return trim($messageParts[0]);
     }
 
     private static function getLogCard(): string
@@ -312,6 +334,66 @@ final class CrashReport
             . '</div>';
 
         return $html;
+    }
+
+    /**
+     * Comprueba las cookies de login contra la base de datos, sin usar modelos de Dinamic,
+     * porque esta página se muestra precisamente cuando Dinamic o algún plugin fallan.
+     */
+    private static function hasAdminSession(): bool
+    {
+        $nick = $_COOKIE['fsNick'] ?? '';
+        $logkey = $_COOKIE['fsLogkey'] ?? '';
+        if (false === is_string($nick) || false === is_string($logkey) || $nick === '' || $logkey === '') {
+            return false;
+        }
+
+        try {
+            $user = DbQuery::table('users')->whereEq('nick', $nick)->first();
+        } catch (Throwable $th) {
+            return false;
+        }
+
+        if (empty($user) || false === is_string($user['logkey']) || false === hash_equals($user['logkey'], $logkey)) {
+            return false;
+        }
+
+        // en PostgreSQL los booleanos llegan como 't' o 'f'
+        $isTrue = fn($value) => in_array(strtolower((string)$value), ['true', 't', '1'], true);
+        return $isTrue($user['admin']) && $isTrue($user['enabled']);
+    }
+
+    /**
+     * Indica si la petición llega desde la propia máquina y no a través de un proxy. No se usa la cabecera Host
+     * ni X-Forwarded-For, porque las controla el cliente.
+     */
+    private static function isLocalRequest(): bool
+    {
+        foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_FORWARDED', 'HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP'] as $header) {
+            if (!empty($_SERVER[$header])) {
+                return false;
+            }
+        }
+
+        return in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+    }
+
+    private static function removeFolder(string $text): string
+    {
+        if (trim(FS_FOLDER, '\\/') === '') {
+            return $text;
+        }
+
+        // en Windows, FS_FOLDER y las rutas pueden mezclar ambos separadores
+        $folderParts = preg_split('#[\\\\/]+#', rtrim(FS_FOLDER, '\\/'));
+        $folderPattern = implode('[\\\\/]+', array_map(function ($part) {
+            return preg_quote($part, '#');
+        }, $folderParts));
+
+        // quitamos el folder y usamos / en la ruta relativa, para que el error sea igual en todos los sistemas
+        return preg_replace_callback('#' . $folderPattern . '((?:[\\\\/][\w.\-]+)+)#i', function ($matches) {
+            return str_replace('\\', '/', $matches[1]);
+        }, $text) ?? $text;
     }
 
     private static function showCliError(array $info, array $error): void

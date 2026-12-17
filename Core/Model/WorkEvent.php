@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2023-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2023-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -27,6 +27,9 @@ use FacturaScripts\Core\Tools;
 class WorkEvent extends ModelClass
 {
     use ModelTrait;
+
+    /** @var int Número de veces que se ha empezado a procesar el evento. */
+    public $attempts;
 
     /** @var string Fecha y hora de creación del evento de trabajo. */
     public $creation_date;
@@ -64,22 +67,12 @@ class WorkEvent extends ModelClass
     public function clear(): void
     {
         parent::clear();
+        $this->attempts = 0;
         $this->creation_date = Tools::dateTime();
         $this->done = false;
         $this->nick = Session::user()->nick;
         $this->workers = 0;
         $this->worker_list = '';
-    }
-
-    public function delete(): bool
-    {
-        // si existe un archivo con los parámetros, lo eliminamos
-        $filePath = Tools::folder('MyFiles', 'Tmp', 'work-event-' . $this->id . '-params.json');
-        if (file_exists($filePath)) {
-            unlink($filePath);
-        }
-
-        return parent::delete();
     }
 
     public function getHash(): string
@@ -95,15 +88,17 @@ class WorkEvent extends ModelClass
 
     public function params(): array
     {
-        // si los parámetros están guardados en un archivo, los leemos
+        // si los parámetros están guardados en un archivo, los leemos sin sustituir la referencia,
+        // para que al volver a guardar el evento se mantenga el mismo archivo
         if (strpos($this->params, 'file:') === 0) {
             $filePath = substr($this->params, 5);
-            if (file_exists($filePath)) {
-                $this->params = file_get_contents($filePath);
-            } else {
+            if (false === file_exists($filePath)) {
                 Tools::log()->error('Error reading params from file');
                 return [];
             }
+
+            $json = file_get_contents($filePath);
+            return empty($json) ? [] : json_decode($json, true);
         }
 
         return empty($this->params) ? [] : json_decode($this->params, true);
@@ -149,9 +144,38 @@ class WorkEvent extends ModelClass
         return parent::url($type, $list);
     }
 
+    protected function onDelete(): void
+    {
+        // si existe un archivo con los parámetros, lo eliminamos una vez eliminado el registro
+        $filePath = $this->paramsFilePath();
+        if ($filePath && file_exists($filePath)) {
+            unlink($filePath);
+        }
+
+        parent::onDelete();
+    }
+
+    /**
+     * Devuelve la ruta del archivo de parámetros del evento, solo si está en MyFiles/Tmp.
+     */
+    private function paramsFilePath(): string
+    {
+        if (strpos((string)$this->params, 'file:') !== 0) {
+            return '';
+        }
+
+        $filePath = substr($this->params, 5);
+        $folder = realpath(Tools::folder('MyFiles', 'Tmp'));
+        return $folder && realpath(dirname($filePath)) === $folder ? $filePath : '';
+    }
+
     private function saveParamsToFile(): bool
     {
-        $filePath = Tools::folder('MyFiles', 'Tmp', 'work-event-' . $this->id . '-params.json');
+        // un evento nuevo aún no tiene id, así que usamos un nombre único para no pisar el archivo de otro evento
+        $name = empty($this->id) ?
+            'work-event-' . date('YmdHis') . '-' . Tools::randomString(12) . '-params.json' :
+            'work-event-' . $this->id . '-params.json';
+        $filePath = Tools::folder('MyFiles', 'Tmp', $name);
         if (file_put_contents($filePath, $this->params) === false) {
             return false;
         }

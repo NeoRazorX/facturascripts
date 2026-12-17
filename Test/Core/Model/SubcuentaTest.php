@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2022 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2022-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -137,9 +137,9 @@ final class SubcuentaTest extends TestCase
 
     public function testAutoCorrectParentAccount()
     {
-        // obtenemos un ejercicio
-        $exercise = $this->getRandomExercise();
-        $this->assertTrue($exercise->save(), 'cant-save-exercise-5');
+        // usamos un ejercicio propio y sin plan contable: en uno con el plan importado ya existen
+        // la cuenta 1 y la 572, que es mejor coincidencia que la 57 para la subcuenta 572.11
+        $exercise = $this->getEmptyExercise();
 
         // creamos una cuenta incorrecta (cuenta 1)
         $wrongAccount = $this->getRandomAccount($exercise->codejercicio);
@@ -169,10 +169,30 @@ final class SubcuentaTest extends TestCase
         $this->assertTrue($subaccount->delete(), 'subaccount-cant-delete-5');
         $this->assertTrue($correctAccount->delete(), 'correct-account-cant-delete-5');
         $this->assertTrue($wrongAccount->delete(), 'wrong-account-cant-delete-5');
+        $this->assertTrue($exercise->delete(), 'exercise-cant-delete-5');
     }
 
     protected function tearDown(): void
     {
         $this->logErrors();
+    }
+
+    private function getEmptyExercise(): Ejercicio
+    {
+        // si quedó el ejercicio de una ejecución anterior, lo eliminamos junto con sus cuentas
+        $name = 'test-empty-exercise';
+        $exercise = new Ejercicio();
+        if ($exercise->loadWhereEq('nombre', $name)) {
+            $this->assertTrue($exercise->delete(), 'cant-delete-previous-exercise');
+        }
+
+        $exercise = new Ejercicio();
+        $exercise->codejercicio = $exercise->newCode();
+        $exercise->nombre = $name;
+        $exercise->fechainicio = '2091-01-01';
+        $exercise->fechafin = '2091-12-31';
+        $this->assertTrue($exercise->save(), 'cant-save-empty-exercise');
+
+        return $exercise;
     }
 }

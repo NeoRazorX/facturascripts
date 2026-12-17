@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -96,6 +96,11 @@ final class Plugin
 
     public function delete(): bool
     {
+        // con un nombre no válido la ruta podría quedar fuera de la carpeta de plugins
+        if (false === self::isValidName($this->name)) {
+            return false;
+        }
+
         // si no existe el directorio, devolvemos true
         if (!file_exists($this->folder())) {
             return true;
@@ -203,6 +208,11 @@ final class Plugin
 
     public function hasUpdate(): bool
     {
+        // los plugins obsoletos no se actualizan
+        if ($this->isObsolete()) {
+            return false;
+        }
+
         $coreVersion = Kernel::version();
 
         // obtenemos los builds disponibles para este plugin
@@ -219,6 +229,11 @@ final class Plugin
 
             // si la build es demasiado antigua para el core actual, continuamos
             if ($build['maxcore'] > 0 && $build['maxcore'] < $coreVersion) {
+                continue;
+            }
+
+            // si la build requiere una versión de PHP más reciente, continuamos
+            if (false === Forja::isPhpCompatible($build)) {
                 continue;
             }
 
@@ -281,6 +296,32 @@ final class Plugin
         return $done;
     }
 
+    /**
+     * Indica si el plugin está marcado como obsoleto en la lista de builds de la forja.
+     */
+    public function isObsolete(): bool
+    {
+        return true === ($this->forjaProject()['obsolete'] ?? false);
+    }
+
+    /**
+     * El nombre del plugin se usa para construir rutas y namespaces,
+     * así que solo admitimos letras, números, guiones y guiones bajos.
+     */
+    public static function isValidName(string $name): bool
+    {
+        return 1 === preg_match('/^[A-Za-z0-9_-]+$/', $name);
+    }
+
+    /**
+     * Devuelve el plugin que reemplaza a este, según la lista de builds de la forja, o un texto vacío.
+     */
+    public function replacement(): string
+    {
+        $replacement = $this->forjaProject()['replacement'] ?? '';
+        return is_string($replacement) ? trim($replacement) : '';
+    }
+
     private function checkCompatibility(): void
     {
         // si la versión de PHP es menor que la requerida, no es compatible
@@ -315,6 +356,21 @@ final class Plugin
         }
 
         $this->compatible = true;
+    }
+
+    /**
+     * Devuelve los datos del plugin en la lista de builds de la forja, o un array vacío.
+     * No usamos forja() porque la lista pública de plugins no incluye obsolete ni replacement.
+     */
+    private function forjaProject(): array
+    {
+        foreach (Forja::builds() as $project) {
+            if ($project['name'] === $this->name) {
+                return $project;
+            }
+        }
+
+        return [];
     }
 
     private function hidden(): bool

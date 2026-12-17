@@ -26,6 +26,18 @@ use ReflectionClass;
 
 final class VisualItemLoadEngineTest extends TestCase
 {
+    public function testLoadXMLView(): void
+    {
+        // carga el XMLView desde Dinamic, con su raíz y sus hijos
+        $xml = VisualItemLoadEngine::loadXMLView('EditCliente');
+        $this->assertNotNull($xml);
+        $this->assertSame('view', $xml->getName());
+        $this->assertTrue(isset($xml->columns));
+
+        // si no existe, devuelve null
+        $this->assertNull(VisualItemLoadEngine::loadXMLView('XMLViewQueNoExiste'));
+    }
+
     public function testMergeCustomizationIgnoresColumnsMissingFromXml(): void
     {
         $xmlColumns = [
@@ -49,6 +61,59 @@ final class VisualItemLoadEngineTest extends TestCase
         VisualItemLoadEngine::mergeCustomization($base, $custom);
 
         $this->assertSame($xmlColumns, $base->columns);
+    }
+
+    public function testMergeCustomizationCleansHtml(): void
+    {
+        $base = $this->newPageOption([
+            'name' => [
+                'tag' => 'column',
+                'name' => 'name',
+                'display' => 'start',
+                'title' => 'title-from-xml',
+                'children' => [[
+                    'tag' => 'widget',
+                    'type' => 'text',
+                    'readonly' => 'false',
+                ]],
+            ],
+            'other' => [
+                'tag' => 'column',
+                'name' => 'other',
+                'title' => 'other-from-xml',
+                'children' => [],
+            ],
+        ]);
+
+        // personalización guardada sin limpiar, por ejemplo desde la API
+        $custom = $this->newPageOption([
+            'name' => [
+                'tag' => 'column',
+                'name' => 'name',
+                'display' => 'start"><script>alert(1)</script>',
+                'title' => '<img src=x onerror="alert(1)">',
+                'children' => [[
+                    'tag' => 'widget',
+                    'readonly' => '"><script>alert(2)</script>',
+                ]],
+            ],
+            'other' => [
+                'tag' => 'column',
+                'name' => 'other',
+                'title' => ['<script>alert(3)</script>'],
+                'children' => [],
+            ],
+        ]);
+
+        VisualItemLoadEngine::mergeCustomization($base, $custom);
+
+        $this->assertSame('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;', $base->columns['name']['title']);
+        $this->assertStringNotContainsString('<', $base->columns['name']['display']);
+        $this->assertStringNotContainsString('"', $base->columns['name']['display']);
+        $this->assertStringNotContainsString('<', $base->columns['name']['children'][0]['readonly']);
+
+        // un valor que no es escalar se ignora
+        $this->assertSame('other-from-xml', $base->columns['other']['title']);
     }
 
     public function testMergeCustomization(): void

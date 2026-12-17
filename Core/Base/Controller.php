@@ -39,6 +39,7 @@ use FacturaScripts\Dinamic\Model\User as DinUser;
  *
  * @author Carlos García Gómez <carlos@facturascripts.com>
  */
+#[\AllowDynamicProperties]
 class Controller implements ControllerInterface
 {
     /**
@@ -144,7 +145,7 @@ class Controller implements ControllerInterface
         AssetManager::clear();
         AssetManager::setAssetsForPage($className);
 
-        $this->checkPhpVersion(8.1);
+        $this->checkPhpVersion(8.2);
     }
 
     /**

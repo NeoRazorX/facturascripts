@@ -48,12 +48,15 @@ function animateSpinner(animation, result = null) {
     }
 }
 
-function confirmAction(viewName, action, title, message, cancel, confirm) {
+function confirmAction(viewName, action, title, message, cancel, confirm, icon = '', btnClass = 'btn-danger') {
     // Si ya existe un modal con el ID 'dynamicModal', lo eliminamos
     const existingModal = document.getElementById('dynamicConfirmActionModal');
     if (existingModal) {
         existingModal.remove();
     }
+
+    // icono opcional para el título y el botón de confirmar
+    const titleIcon = icon ? `<i class="${icon} fa-fw me-1"></i>` : '';
 
     // Crear el HTML del modal como string usando los parámetros
     const modalHTML = `
@@ -61,7 +64,7 @@ function confirmAction(viewName, action, title, message, cancel, confirm) {
       <div class="modal-dialog">
         <div class="modal-content">
           <div class="modal-header">
-            <h5 class="modal-title" id="dynamicConfirmActionModalLabel">${title}</h5>
+            <h5 class="modal-title" id="dynamicConfirmActionModalLabel">${titleIcon}${title}</h5>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body">
@@ -69,7 +72,7 @@ function confirmAction(viewName, action, title, message, cancel, confirm) {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary btn-spin-action" data-bs-dismiss="modal">${cancel}</button>
-            <button type="button" id="saveDynamicConfirmActionModalBtn" class="btn btn-danger btn-spin-action">${confirm}</button>
+            <button type="button" id="saveDynamicConfirmActionModalBtn" class="btn ${btnClass} btn-spin-action">${titleIcon}${confirm}</button>
           </div>
         </div>
       </div>
@@ -135,7 +138,53 @@ function setModalParentForm(modal, form) {
     }
 }
 
+/**
+ * Mantiene la pestaña activa de #mainTabs en el parámetro activetab de la URL, que es el que
+ * entiende el servidor. Así, al volver atrás desde otra página o al recargar, se abre la misma pestaña.
+ * Se usa replaceState para no añadir una entrada al historial por cada cambio de pestaña.
+ */
+function initMainTabsUrl() {
+    const tabs = document.getElementById('mainTabs');
+    if (!tabs) {
+        return;
+    }
+
+    const setActiveTabUrl = function (link) {
+        const viewName = link.hash ? link.hash.substring(1) : '';
+        if (viewName === '') {
+            return;
+        }
+
+        const url = new URL(window.location.href);
+        url.searchParams.set('activetab', viewName);
+        url.hash = '';
+        history.replaceState(history.state, '', url);
+    };
+
+    $(tabs).on('shown.bs.tab', 'a', function () {
+        setActiveTabUrl(this);
+    });
+
+    // compatibilidad con los enlaces antiguos del tipo Controlador#Pestaña
+    if (window.location.hash) {
+        const link = Array.from(tabs.querySelectorAll('a:not(.disabled)')).find(function (item) {
+            return item.hash === window.location.hash;
+        });
+        if (link && !link.classList.contains('active')) {
+            bootstrap.Tab.getOrCreateInstance(link).show();
+            return;
+        }
+    }
+
+    // si la URL ya indica una pestaña, la igualamos a la que ha pintado el servidor
+    const active = tabs.querySelector('a.active');
+    if (active && new URL(window.location.href).searchParams.has('activetab')) {
+        setActiveTabUrl(active);
+    }
+}
+
 $(document).ready(function () {
+    initMainTabsUrl();
     $(".clickableRow").mousedown(function (event) {
         if (event.which === 1 || event.which === 2) {
             var href = $(this).attr("data-href");

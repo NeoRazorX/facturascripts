@@ -70,18 +70,8 @@ class VisualItemLoadEngine
     {
         $model->name = htmlspecialchars($name);
 
-        $fileName = FS_FOLDER . '/Dinamic/XMLView/' . $model->name . '.xml';
-        if (FS_DEBUG && !file_exists($fileName)) {
-            $fileName = FS_FOLDER . '/Core/XMLView/' . $model->name . '.xml';
-        }
-
-        if (!file_exists($fileName)) {
-            Tools::log()->error('error-processing-xmlview', ['%fileName%' => 'XMLView\\' . $model->name . '.xml']);
-            return false;
-        }
-
-        $xml = simplexml_load_string(file_get_contents($fileName));
-        if ($xml === false) {
+        $xml = static::loadXMLView($model->name);
+        if (null === $xml) {
             Tools::log()->error('error-processing-xmlview', ['%fileName%' => 'XMLView\\' . $model->name . '.xml']);
             return false;
         }
@@ -137,6 +127,29 @@ class VisualItemLoadEngine
             $rowItem = new $className([]);
             $rows['actions'] = $rowItem;
         }
+    }
+
+    /**
+     * Carga un XMLView: el de Dinamic/XMLView o, con FS_DEBUG, el de Core/XMLView.
+     * Devuelve null si no existe o no se puede procesar.
+     *
+     * @param string $name
+     *
+     * @return SimpleXMLElement|null
+     */
+    public static function loadXMLView(string $name): ?SimpleXMLElement
+    {
+        $fileName = FS_FOLDER . '/Dinamic/XMLView/' . $name . '.xml';
+        if (FS_DEBUG && !file_exists($fileName)) {
+            $fileName = FS_FOLDER . '/Core/XMLView/' . $name . '.xml';
+        }
+
+        if (!file_exists($fileName)) {
+            return null;
+        }
+
+        $xml = simplexml_load_string(file_get_contents($fileName));
+        return $xml === false ? null : $xml;
     }
 
     /**
@@ -202,8 +215,8 @@ class VisualItemLoadEngine
 
         $saved = $overrides[$name];
         foreach (self::$customizableColumnKeys as $key) {
-            if (isset($saved[$key])) {
-                $column[$key] = $saved[$key];
+            if (isset($saved[$key]) && is_scalar($saved[$key])) {
+                $column[$key] = self::safeOverride($saved[$key]);
             }
         }
 
@@ -211,8 +224,8 @@ class VisualItemLoadEngine
             return;
         }
         foreach (self::$customizableWidgetKeys as $key) {
-            if (isset($saved['children'][0][$key])) {
-                $column['children'][0][$key] = $saved['children'][0][$key];
+            if (isset($saved['children'][0][$key]) && is_scalar($saved['children'][0][$key])) {
+                $column['children'][0][$key] = self::safeOverride($saved['children'][0][$key]);
             }
         }
     }
@@ -246,6 +259,19 @@ class VisualItemLoadEngine
             $groupItem = new $groupClass($newGroupArray);
             $target[$groupItem->name] = $groupItem;
         }
+    }
+
+    /**
+     * Limpia un valor personalizado antes de aplicarlo a la vista. La personalización se pinta
+     * tal cual (títulos de columna, clases css), y puede venir de registros guardados sin limpiar.
+     *
+     * @param bool|float|int|string $value
+     *
+     * @return bool|float|int|string
+     */
+    private static function safeOverride($value)
+    {
+        return is_string($value) ? Tools::noHtml($value) : $value;
     }
 
     /**

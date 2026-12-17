@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2023-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2023-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -25,6 +25,8 @@ use FacturaScripts\Core\Plugins;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+use ZipArchive;
 
 final class PluginsTest extends TestCase
 {
@@ -119,7 +121,14 @@ final class PluginsTest extends TestCase
         // obtenemos la lista de plugin
         $initialList = Plugins::list();
 
-        $this->assertTrue(Plugins::add(__DIR__ . '/../__files/TestPlugin2.zip'));
+        $zipPath = __DIR__ . '/../__files/TestPlugin2.zip';
+        $this->assertTrue(Plugins::add($zipPath));
+
+        // comprobamos que el mensaje del log incluye la versión instalada
+        $version = Plugin::getFromZip($zipPath)->version;
+        $messages = MiniLog::read('core', ['notice']);
+        $this->assertNotEmpty($messages);
+        $this->assertSame('TestPlugin2 ' . $version, end($messages)['context']['%pluginName%']);
 
         // comprobamos que se ha añadido un plugin
         $this->assertCount(count($initialList) + 1, Plugins::list());
@@ -263,6 +272,39 @@ final class PluginsTest extends TestCase
         $this->assertNull(Plugins::get('TestPlugin2'));
     }
 
+    public function testUpdateEnabledPluginWithNewRequire(): void
+    {
+        // añadimos y activamos el plugin
+        $this->assertTrue(Plugins::add(__DIR__ . '/../__files/TestPlugin2.zip'));
+        $this->assertTrue(Plugins::enable('TestPlugin2'));
+        Plugins::init();
+
+        // actualizamos a una versión que necesita un plugin que no tenemos
+        $zipPath = $this->buildPluginZip('TestPlugin2', 'TestPlugin2', 'MissingPlugin');
+        $this->assertTrue(Plugins::add($zipPath));
+        unlink($zipPath);
+
+        // comprobamos que se ha instalado la nueva versión
+        $iniPath = Plugins::folder() . '/TestPlugin2/facturascripts.ini';
+        $this->assertStringContainsString('MissingPlugin', file_get_contents($iniPath));
+
+        // comprobamos que se ha desactivado y que se ha avisado del plugin que falta
+        $plugin = Plugins::get('TestPlugin2');
+        $this->assertTrue($plugin->installed);
+        $this->assertFalse($plugin->enabled);
+        $this->assertFalse($plugin->post_enable);
+        $this->assertFalse(Plugins::isEnabled('TestPlugin2'));
+        $warnings = array_column(MiniLog::read('', ['warning']), 'message');
+        $this->assertContains(Tools::trans('plugin-needed', ['%pluginName%' => 'MissingPlugin']), $warnings);
+
+        // no se puede volver a activar mientras falte la dependencia
+        $this->assertFalse(Plugins::enable('TestPlugin2'));
+
+        // eliminamos el plugin
+        $this->assertTrue(Plugins::remove('TestPlugin2'));
+        $this->assertNull(Plugins::get('TestPlugin2'));
+    }
+
     public function testPlugin3(): void
     {
         // obtenemos la lista de plugin
@@ -305,6 +347,12 @@ final class PluginsTest extends TestCase
 
         // comprobamos que se ha desactivado el plugin TestPlugin3
         $this->assertFalse(Plugins::isEnabled('TestPlugin3'));
+
+        // comprobamos que se ha avisado del motivo y de la desactivación en cascada
+        $warnings = array_column(MiniLog::read('', ['warning']), 'message');
+        $this->assertContains(Tools::trans('plugin-needed', ['%pluginName%' => 'TestPlugin2']), $warnings);
+        $notices = array_column(MiniLog::read('', ['notice']), 'message');
+        $this->assertContains(Tools::trans('plugin-disabled', ['%pluginName%' => 'TestPlugin3']), $notices);
 
         // eliminamos los dos plugins
         $this->assertTrue(Plugins::remove('TestPlugin2'));
@@ -456,6 +504,68 @@ final class PluginsTest extends TestCase
         $this->assertTrue(Plugins::remove('TestPlugin4'));
     }
 
+    public function testReorder(): void
+    {
+        // añadimos dos plugins
+        foreach (['OrderA', 'OrderB'] as $name) {
+            $zipPath = $this->buildPluginZip($name, $name);
+            $this->assertTrue(Plugins::add($zipPath));
+            unlink($zipPath);
+        }
+
+        // los activamos, y reactivamos el primero: el orden se numera desde 1 y sin huecos
+        $this->assertTrue(Plugins::enable('OrderA'));
+        $this->assertTrue(Plugins::enable('OrderB'));
+        $this->assertTrue(Plugins::disable('OrderA'));
+        $this->assertSame(1, Plugins::get('OrderB')->order);
+        $this->assertTrue(Plugins::enable('OrderA'));
+        $this->assertSame(2, Plugins::get('OrderA')->order);
+        $this->assertSame(['OrderB', 'OrderA'], Plugins::enabled());
+
+        // sin dependencias no hay nada que reordenar
+        $this->assertFalse(Plugins::reorder());
+        $this->assertSame(['OrderB', 'OrderA'], Plugins::enabled());
+
+        // modificamos a mano OrderB para que requiera OrderA, que está activado después
+        $iniPath = Plugins::folder() . '/OrderB/facturascripts.ini';
+        $this->assertNotFalse(file_put_contents($iniPath, 'require = "OrderA"' . PHP_EOL, FILE_APPEND));
+
+        // recargamos la lista, como en una nueva petición: el orden sigue igual
+        $property = new ReflectionProperty(Plugins::class, 'plugins');
+        $property->setValue(null, null);
+        $this->assertContains('OrderA', Plugins::get('OrderB')->require);
+        $this->assertSame(['OrderB', 'OrderA'], Plugins::enabled());
+
+        // al reordenar, OrderB queda después del plugin que requiere
+        $this->assertTrue(Plugins::reorder());
+        $this->assertSame(1, Plugins::get('OrderA')->order);
+        $this->assertSame(2, Plugins::get('OrderB')->order);
+        $this->assertSame(['OrderA', 'OrderB'], Plugins::enabled());
+
+        // comprobamos que se ha guardado
+        $this->assertSame(['OrderA' => 1, 'OrderB' => 2], $this->savedOrder());
+
+        // si ya está ordenado, no cambia nada
+        $this->assertFalse(Plugins::reorder());
+
+        // actualizamos los plugins para invertir la dependencia: se reordenan al guardar
+        $zipPath = $this->buildPluginZip('OrderB', 'OrderB');
+        $this->assertTrue(Plugins::add($zipPath));
+        unlink($zipPath);
+        $this->assertSame(['OrderA', 'OrderB'], Plugins::enabled());
+        $zipPath = $this->buildPluginZip('OrderA', 'OrderA', 'OrderB');
+        $this->assertTrue(Plugins::add($zipPath));
+        unlink($zipPath);
+        $this->assertSame(['OrderB', 'OrderA'], Plugins::enabled());
+        $this->assertSame(['OrderB' => 1, 'OrderA' => 2], $this->savedOrder());
+
+        // eliminamos los plugins
+        $this->assertTrue(Plugins::disable('OrderA'));
+        $this->assertTrue(Plugins::disable('OrderB'));
+        $this->assertTrue(Plugins::remove('OrderA'));
+        $this->assertTrue(Plugins::remove('OrderB'));
+    }
+
     public function testZipSlip(): void
     {
         // obtenemos la lista de plugins
@@ -470,6 +580,41 @@ final class PluginsTest extends TestCase
         // comprobamos que el archivo malicioso no se ha creado
         $this->assertFileDoesNotExist(Plugins::folder() . '/rce.php');
         $this->assertFileDoesNotExist(Tools::folder() . '/rce.php');
+    }
+
+    public function testPluginNameTraversal(): void
+    {
+        // obtenemos la lista de plugins
+        $initialList = Plugins::list();
+
+        // carpeta fuera de Plugins que el plugin intentaría borrar
+        $victim = Tools::folder('poc_victim_' . Tools::randomString(8));
+        mkdir($victim);
+        file_put_contents($victim . '/keep.txt', 'KEEP');
+
+        // carpeta fuera de Plugins a la que el plugin intentaría moverse
+        $target = 'poc_traversal_' . Tools::randomString(8);
+
+        // intentamos añadir plugins con nombres que salen de la carpeta Plugins
+        foreach (['../' . basename($victim), '../' . $target, 'Evil/../..', 'Evil.Plugin'] as $name) {
+            $zipPath = $this->buildPluginZip('Evil', $name);
+            $this->assertFalse(Plugins::add($zipPath), 'plugin-name-accepted: ' . $name);
+            unlink($zipPath);
+        }
+
+        // comprobamos que no se ha añadido ningún plugin, ni borrado ni movido nada
+        $this->assertEquals($initialList, Plugins::list());
+        $this->assertFileExists($victim . '/keep.txt');
+        $this->assertDirectoryDoesNotExist(Tools::folder($target));
+        $this->assertDirectoryDoesNotExist(Plugins::folder() . '/Evil');
+
+        // eliminar un plugin con un nombre no válido tampoco borra nada
+        $plugin = new Plugin(['name' => '../' . basename($victim)]);
+        $this->assertFalse($plugin->delete());
+        $this->assertFileExists($victim . '/keep.txt');
+
+        unlink($victim . '/keep.txt');
+        rmdir($victim);
     }
 
     public function testEnableMissingPlugin(): void
@@ -504,5 +649,36 @@ final class PluginsTest extends TestCase
     protected function tearDown(): void
     {
         $this->logErrors();
+    }
+
+    private function buildPluginZip(string $folder, string $name, string $require = ''): string
+    {
+        $zipPath = tempnam(sys_get_temp_dir(), 'fs_plugin_');
+
+        $zip = new ZipArchive();
+        $zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $zip->addFromString(
+            $folder . '/facturascripts.ini',
+            'name = "' . $name . '"' . "\ndescription = poc\nversion = 1\nmin_version = 2025\n"
+            . ($require ? 'require = "' . $require . '"' . "\n" : '')
+        );
+        $zip->addFromString($folder . '/proof.txt', 'TRAVERSAL_OK');
+        $zip->close();
+
+        return $zipPath;
+    }
+
+    private function savedOrder(): array
+    {
+        $order = [];
+        $saved = json_decode(file_get_contents(Tools::folder('MyFiles', Plugins::FILE_NAME)), true);
+        foreach ($saved as $item) {
+            if ($item['enabled']) {
+                $order[$item['name']] = $item['order'];
+            }
+        }
+
+        asort($order);
+        return $order;
     }
 }

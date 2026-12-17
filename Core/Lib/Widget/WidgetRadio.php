@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2023-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2023-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -217,7 +217,7 @@ class WidgetRadio extends BaseWidget
     protected function assets(): void
     {
         $route = Tools::config('route');
-        AssetManager::addCss($route . '/Dinamic/Assets/CSS/WidgetRadio.css?v=' . Tools::date(), 2);
+        AssetManager::addCss($route . '/Dinamic/Assets/CSS/WidgetRadio.css', 2);
     }
 
     protected function clearImagesPath(): void
@@ -344,13 +344,17 @@ class WidgetRadio extends BaseWidget
 
         if (null === $selected) {
             // value is not in $this->values
-            $selected = static::$codeModel->getDescription($this->source, $this->fieldcode, $this->value, $this->fieldtitle);
+            $selected = $this->source ?
+                static::$codeModel->getDescription($this->source, $this->fieldcode, $this->value, $this->fieldtitle) :
+                $this->value;
+
             $this->values[] = [
                 'value' => $this->value,
                 'title' => $selected
             ];
         }
 
-        return $selected;
+        // el valor o su descripción pueden venir de la base de datos sin limpiar
+        return Tools::noHtml((string)$selected);
     }
 }

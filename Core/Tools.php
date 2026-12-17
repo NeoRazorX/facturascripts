@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2019-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2019-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -47,6 +47,9 @@ class Tools
 
     /** @var array */
     private static $settings;
+
+    /** @var array claves asignadas con settingsSet() desde la última carga, agrupadas por grupo */
+    private static $settingsChanged = [];
 
     /** @var Translator */
     private static $translator;
@@ -573,20 +576,27 @@ class Tools
         $numbers = '0123456789';
         $letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
         $symbols = '.+-*¿?¡!#$%&/()=;:_,<>@';
-        $allCharacters = $numbers . $letters . $symbols;
+        // trabajamos con caracteres y no con bytes, porque hay símbolos multibyte (¿ y ¡)
+        $allCharacters = mb_str_split($numbers . $letters . $symbols);
 
         // Garantizar al menos un número y una letra
-        $randomString = '';
-        $randomString .= $numbers[random_int(0, strlen($numbers) - 1)];
-        $randomString .= $letters[random_int(0, strlen($letters) - 1)];
+        $chars = [];
+        $chars[] = $numbers[random_int(0, strlen($numbers) - 1)];
+        $chars[] = $letters[random_int(0, strlen($letters) - 1)];
 
         // Completar el resto de la longitud con caracteres aleatorios
         for ($i = 2; $i < $length; $i++) {
-            $randomString .= $allCharacters[random_int(0, strlen($allCharacters) - 1)];
+            $chars[] = $allCharacters[random_int(0, count($allCharacters) - 1)];
         }
 
-        // Mezclar los caracteres para que el número y la letra no estén siempre al principio
-        return str_shuffle($randomString);
+        // Mezclar los caracteres para que el número y la letra no estén siempre al principio.
+        // No usamos str_shuffle() porque no es criptográficamente seguro.
+        for ($i = count($chars) - 1; $i > 0; $i--) {
+            $j = random_int(0, $i);
+            [$chars[$i], $chars[$j]] = [$chars[$j], $chars[$i]];
+        }
+
+        return implode('', $chars);
     }
 
     /**
@@ -605,7 +615,7 @@ class Tools
         $charactersLength = strlen($characters);
         $randomString = '';
         for ($i = 0; $i < $length; $i++) {
-            $randomString .= $characters[rand(0, $charactersLength - 1)];
+            $randomString .= $characters[random_int(0, $charactersLength - 1)];
         }
         return $randomString;
     }
@@ -643,6 +653,7 @@ class Tools
     {
         Cache::delete('tools-settings');
         self::$settings = null;
+        self::$settingsChanged = [];
     }
 
     /**
@@ -658,14 +669,33 @@ class Tools
     /**
      * Guarda la configuración actual en la base de datos.
      *
+     * Los valores asignados con settingsSet() sustituyen a los guardados, y las claves leídas que no existían
+     * se añaden con su valor predeterminado. El resto de claves guardadas se conservan, aunque la configuración
+     * en memoria esté incompleta porque su lectura de la base de datos falló.
+     *
      * @return bool `true` si todos los grupos de configuración se guardan correctamente, `false` en caso contrario.
      */
     public static function settingsSave(): bool
     {
-        foreach (self::$settings as $key => $properties) {
+        // guardar un grupo limpia la configuración en memoria, así que trabajamos con una copia
+        $settings = self::$settings ?? [];
+        $changed = self::$settingsChanged;
+
+        foreach ($settings as $group => $properties) {
             $model = new Settings();
-            $model->name = $key;
-            $model->setProperties($properties);
+            $exists = $model->load($group);
+            if (false === $exists) {
+                $model->name = $group;
+            }
+
+            // lo guardado, más las claves nuevas, más los valores asignados con settingsSet()
+            $saved = $model->getProperties();
+            $newProperties = array_replace($saved + $properties, array_intersect_key($properties, $changed[$group] ?? []));
+            if ($exists && $newProperties === $saved) {
+                continue;
+            }
+
+            $model->setProperties($newProperties);
             if (false === $model->save()) {
                 return false;
             }
@@ -689,8 +719,9 @@ class Tools
             self::settingsLoad();
         }
 
-        // asignamos el valor
+        // asignamos el valor y lo marcamos para que settingsSave() sustituya el valor guardado
         self::$settings[$group][$key] = $value;
+        self::$settingsChanged[$group][$key] = true;
     }
 
     /**
@@ -709,8 +740,7 @@ class Tools
             return self::env('FS_SITE_URL', 'http://localhost');
         }
 
-        $url = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http';
-        $url .= '://' . $_SERVER['HTTP_HOST'] . $_SERVER['REQUEST_URI'];
+        $url = (new Request())->scheme() . '://' . $_SERVER['HTTP_HOST'] . $_SERVER['REQUEST_URI'];
         return substr($url, 0, strrpos($url, '/'));
     }
 
@@ -843,14 +873,21 @@ class Tools
             return;
         }
 
-        self::$settings = Cache::remember('tools-settings', function () {
-            $settings = [];
+        $cached = Cache::get('tools-settings');
+        if (is_array($cached) && !empty($cached)) {
+            self::$settings = $cached;
+            return;
+        }
 
-            foreach (Settings::all([], [], 0, 0) as $item) {
-                $settings[$item->name] = $item->getProperties();
-            }
+        self::$settings = [];
+        foreach (Settings::all() as $item) {
+            self::$settings[$item->name] = $item->getProperties();
+        }
 
-            return $settings;
-        });
+        // no cacheamos una lectura vacía: es una instalación nueva o un fallo de la base de datos,
+        // y un fallo puntual dejaría la configuración vacía hasta que caducase la caché
+        if (!empty(self::$settings)) {
+            Cache::set('tools-settings', self::$settings);
+        }
     }
 }

@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2025-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -451,20 +451,34 @@ final class RequestTest extends TestCase
         $originalServer = $_SERVER;
 
         try {
-            // Test IP desde Cloudflare
-            $_SERVER = ['HTTP_CF_CONNECTING_IP' => '192.168.1.1'];
+            // sin proxy de confianza se ignoran las cabeceras
+            $_SERVER = ['HTTP_CF_CONNECTING_IP' => '203.0.113.1', 'REMOTE_ADDR' => '198.51.100.7'];
             $request = $this->createRequest(['headers' => $_SERVER]);
-            $this->assertEquals('192.168.1.1', $request->ip());
+            $this->assertEquals('198.51.100.7', $request->ip());
 
-            // Test IP desde proxy
-            $_SERVER = ['HTTP_X_FORWARDED_FOR' => '10.0.0.1'];
+            $_SERVER = ['HTTP_X_FORWARDED_FOR' => '203.0.113.1', 'REMOTE_ADDR' => '198.51.100.7'];
             $request = $this->createRequest(['headers' => $_SERVER]);
-            $this->assertEquals('10.0.0.1', $request->ip());
+            $this->assertEquals('198.51.100.7', $request->ip());
+
+            // Test IP desde Cloudflare
+            $_SERVER = ['HTTP_CF_CONNECTING_IP' => '203.0.113.1', 'REMOTE_ADDR' => '172.64.0.10'];
+            $request = $this->createRequest(['headers' => $_SERVER]);
+            $this->assertEquals('203.0.113.1', $request->ip());
+
+            // Test IP desde proxy local
+            $_SERVER = ['HTTP_X_FORWARDED_FOR' => '203.0.113.1', 'REMOTE_ADDR' => '127.0.0.1'];
+            $request = $this->createRequest(['headers' => $_SERVER]);
+            $this->assertEquals('203.0.113.1', $request->ip());
 
             // Test IP directa
             $_SERVER = ['REMOTE_ADDR' => '172.16.0.1'];
             $request = $this->createRequest(['headers' => $_SERVER]);
             $this->assertEquals('172.16.0.1', $request->ip());
+
+            // cabeceras sin REMOTE_ADDR
+            $_SERVER = ['HTTP_CF_CONNECTING_IP' => '203.0.113.1', 'HTTP_X_FORWARDED_FOR' => '203.0.113.2'];
+            $request = $this->createRequest(['headers' => $_SERVER]);
+            $this->assertEquals('::1', $request->ip());
 
             // Test sin IP
             $_SERVER = [];
@@ -557,9 +571,11 @@ final class RequestTest extends TestCase
 
             $request = $this->createRequest(['headers' => $_SERVER]);
 
-            $this->assertStringContainsString('example.com', $request->fullUrl());
-            $this->assertStringContainsString('/path/to/page', $request->fullUrl());
-            $this->assertStringContainsString('query=1', $request->fullUrl());
+            unset($_SERVER['HTTPS']);
+            $this->assertEquals('http://example.com/path/to/page?query=1', $request->fullUrl());
+
+            $_SERVER['HTTPS'] = 'on';
+            $this->assertEquals('https://example.com/path/to/page?query=1', $request->fullUrl());
         } finally {
             $_SERVER = $originalServer;
         }
@@ -620,13 +636,28 @@ final class RequestTest extends TestCase
         $originalServer = $_SERVER;
 
         try {
-            $_SERVER['SERVER_PROTOCOL'] = 'https';
-            $request = $this->createRequest(['headers' => $_SERVER]);
-            $this->assertTrue($request->isSecure());
+            // sin la variable HTTPS no es una petición segura, sea cual sea el protocolo
+            unset($_SERVER['HTTPS']);
+            $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
+            $this->assertFalse($this->createRequest()->isSecure());
+            $this->assertEquals('http', $this->createRequest()->scheme());
 
-            $_SERVER['SERVER_PROTOCOL'] = 'http';
-            $request = $this->createRequest(['headers' => $_SERVER]);
-            $this->assertFalse($request->isSecure());
+            foreach (['on', 'ON', '1'] as $value) {
+                $_SERVER['HTTPS'] = $value;
+                $this->assertTrue($this->createRequest()->isSecure(), 'HTTPS=' . $value);
+                $this->assertEquals('https', $this->createRequest()->scheme());
+            }
+
+            foreach (['off', 'OFF', ''] as $value) {
+                $_SERVER['HTTPS'] = $value;
+                $this->assertFalse($this->createRequest()->isSecure(), 'HTTPS=' . $value);
+                $this->assertEquals('http', $this->createRequest()->scheme());
+            }
+
+            // las cabeceras de proxy no se tienen en cuenta
+            unset($_SERVER['HTTPS']);
+            $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+            $this->assertFalse($this->createRequest(['headers' => $_SERVER])->isSecure());
         } finally {
             $_SERVER = $originalServer;
         }
@@ -800,6 +831,55 @@ final class RequestTest extends TestCase
         // Test sin input inyectado (usaría php://input)
         $request = $this->createRequest();
         $this->assertIsString($request->getContent());
+    }
+
+    public function testFilesArray(): void
+    {
+        $tmp = ['/tmp/php1', '/tmp/php2'];
+
+        // un archivo
+        $request = $this->createRequest(['files' => [
+            'doc' => ['name' => 'a.pdf', 'type' => 'application/pdf', 'tmp_name' => $tmp[0], 'error' => UPLOAD_ERR_OK, 'size' => 10],
+        ]]);
+        $this->assertSame('a.pdf', $request->file('doc')->name);
+        $this->assertSame([], $request->files->getArray('doc'));
+
+        // varios archivos: file() devuelve null y getArray() los devuelve todos
+        $request = $this->createRequest(['files' => [
+            'docs' => [
+                'name' => ['a.pdf', 'b.pdf'],
+                'type' => ['application/pdf', 'application/pdf'],
+                'tmp_name' => $tmp,
+                'error' => [UPLOAD_ERR_OK, UPLOAD_ERR_OK],
+                'size' => [10, 20],
+            ],
+        ]]);
+        $this->assertNull($request->file('docs'));
+        $files = $request->files->getArray('docs');
+        $this->assertCount(2, $files);
+        $this->assertSame('b.pdf', $files[1]->name);
+
+        // campo múltiple sin archivos seleccionados: no se crea un archivo vacío
+        $request = $this->createRequest(['files' => [
+            'docs' => ['name' => [''], 'type' => [''], 'tmp_name' => [''], 'error' => [UPLOAD_ERR_NO_FILE], 'size' => [0]],
+        ]]);
+        $this->assertFalse($request->files->has('docs'));
+        $this->assertNull($request->file('docs'));
+        $this->assertSame([], $request->files->getArray('docs'));
+
+        // si se descarta el primero, el resto sigue disponible como lista
+        $request = $this->createRequest(['files' => [
+            'docs' => [
+                'name' => ['', 'b.pdf'],
+                'type' => ['', 'application/pdf'],
+                'tmp_name' => ['', $tmp[1]],
+                'error' => [UPLOAD_ERR_NO_FILE, UPLOAD_ERR_OK],
+                'size' => [0, 20],
+            ],
+        ]]);
+        $files = $request->files->getArray('docs');
+        $this->assertCount(1, $files);
+        $this->assertSame('b.pdf', $files[0]->name);
     }
 
     public function testConstants(): void

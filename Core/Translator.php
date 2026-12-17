@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2023-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2023-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -99,18 +99,27 @@ final class Translator
 
         // para cada idioma, obtenemos las traducciones y las guardamos en un archivo json
         foreach ($languages as $lang) {
-            $data = [];
+            $files = [];
             foreach ($folders as $folder) {
                 $fileName = $folder . '/' . $lang . '.json';
                 if (file_exists($fileName)) {
-                    $data = array_merge($data, json_decode(file_get_contents($fileName), true));
+                    $files[] = $fileName;
                 }
             }
 
-            file_put_contents(
-                FS_FOLDER . '/Dinamic/Translation/' . $lang . '.json',
-                json_encode($data, JSON_PRETTY_PRINT)
-            );
+            // si el idioma solo está en una carpeta no hay nada que fusionar: copiamos el archivo
+            $destination = FS_FOLDER . '/Dinamic/Translation/' . $lang . '.json';
+            if (count($files) === 1) {
+                copy($files[0], $destination);
+                continue;
+            }
+
+            $data = [];
+            foreach ($files as $fileName) {
+                $data = array_merge($data, json_decode(file_get_contents($fileName), true));
+            }
+
+            file_put_contents($destination, json_encode($data, JSON_PRETTY_PRINT));
         }
     }
 
@@ -231,9 +240,16 @@ final class Translator
             return;
         }
 
+        // el archivo de dinamic ya incluye las traducciones del core fusionadas con las de los plugins,
+        // así que solo cargamos el del core cuando el idioma todavía no se ha desplegado
+        $fileName = FS_FOLDER . '/Dinamic/Translation/' . $lang . '.json';
+        $files = [file_exists($fileName) ? $fileName : FS_FOLDER . '/Core/Translation/' . $lang . '.json'];
+
+        // por último las de myfiles
+        $files[] = FS_FOLDER . '/MyFiles/Translation/' . $lang . '.json';
+
         // cargamos las traducciones desde los archivos json
-        foreach ($this->getFolders() as $folder) {
-            $fileName = $folder . '/' . $lang . '.json';
+        foreach ($files as $fileName) {
             if (false === file_exists($fileName)) {
                 continue;
             }

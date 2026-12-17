@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2024-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2024-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -40,6 +40,25 @@ final class PageTest extends TestCase
 
         // eliminamos
         $this->assertTrue($page->delete(), 'Error deleting Page');
+    }
+
+    public function testNameExists(): void
+    {
+        $name = 'TestNameExists' . mt_rand(1000, 9999);
+        $this->assertFalse(Page::nameExists($name));
+
+        // al guardar la página se vacía la caché de nombres
+        $page = new Page();
+        $page->name = $name;
+        $page->title = $name;
+        $this->assertTrue($page->save(), 'Error saving Page');
+        $this->assertTrue(Page::nameExists($name));
+        $this->assertFalse(Page::nameExists($name . 'X'));
+        $this->assertFalse(Page::nameExists(''));
+
+        // y al eliminarla también
+        $this->assertTrue($page->delete(), 'Error deleting Page');
+        $this->assertFalse(Page::nameExists($name));
     }
 
     protected function tearDown(): void

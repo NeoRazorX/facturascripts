@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -53,6 +53,10 @@ final class Plugins
             Tools::log()->error('plugin-ini-file-not-found', ['%pluginName%' => $zipName]);
             return false;
         }
+        if (false === Plugin::isValidName($plugin->name)) {
+            Tools::log()->error('zip-error-wrong-structure');
+            return false;
+        }
         if (false === $plugin->compatible) {
             Tools::log()->error($plugin->compatibilityDescription());
             return false;
@@ -89,6 +93,33 @@ final class Plugins
             self::load();
             $plugin->installed = true;
             self::$plugins[] = $plugin;
+        } else {
+            // ya estaba en la lista: recargamos sus datos, que pueden haber cambiado con la nueva versión
+            foreach (self::$plugins as $key => $value) {
+                if ($value->name === $plugin->name) {
+                    self::$plugins[$key] = new Plugin([
+                        'enabled' => $value->enabled,
+                        'name' => $value->name,
+                        'order' => $value->order,
+                        'post_disable' => $value->post_disable,
+                        'post_enable' => $value->post_enable
+                    ]);
+                    break;
+                }
+            }
+        }
+
+        // el nombre y la versión que se instalan, para el mensaje del log
+        $installed = $plugin->name . ' ' . $plugin->version;
+
+        // si el plugin estaba activado y la nueva versión necesita plugins o extensiones
+        // que no tenemos, lo desactivamos avisando, en lugar de desplegarlo sin sus dependencias
+        if ($plugin->enabled && false === $plugin->dependenciesOk(self::enabled(), true)) {
+            self::disable($plugin->name, false);
+
+            Tools::log()->notice('plugin-installed', ['%pluginName%' => $installed]);
+            Tools::log('core')->notice('plugin-installed', ['%pluginName%' => $installed]);
+            return true;
         }
 
         // si el plugin estaba activado, marcamos el post_enable
@@ -105,24 +136,34 @@ final class Plugins
             self::deploy(true, true);
         }
 
-        Tools::log()->notice('plugin-installed', ['%pluginName%' => $plugin->name]);
-        Tools::log('core')->notice('plugin-installed', ['%pluginName%' => $plugin->name]);
+        Tools::log()->notice('plugin-installed', ['%pluginName%' => $installed]);
+        Tools::log('core')->notice('plugin-installed', ['%pluginName%' => $installed]);
         return true;
     }
 
     public static function deploy(bool $clean = true, bool $initControllers = false): void
     {
-        PluginsDeploy::run(self::enabled(), $clean);
+        // mientras se reconstruye Dinamic, el resto de peticiones se rechazan.
+        // Si ya estaba en mantenimiento (por ejemplo, desde el actualizador), no lo desactivamos aquí
+        $maintenance = Maintenance::enable();
 
-        Kernel::rebuildRoutes();
-        Kernel::saveRoutes();
+        try {
+            PluginsDeploy::run(self::enabled(), $clean);
 
-        DbUpdater::rebuild();
+            Kernel::rebuildRoutes();
+            Kernel::saveRoutes();
 
-        Tools::folderDelete(Tools::folder('MyFiles', 'Cache'));
+            DbUpdater::rebuild();
 
-        if ($initControllers) {
-            PluginsDeploy::initControllers();
+            Tools::folderDelete(Tools::folder('MyFiles', 'Cache'));
+
+            if ($initControllers) {
+                PluginsDeploy::initControllers();
+            }
+        } finally {
+            if ($maintenance) {
+                Maintenance::disable();
+            }
         }
     }
 
@@ -338,6 +379,21 @@ final class Plugins
         return true;
     }
 
+    /**
+     * Reordena los plugins activados: los numera desde 1, sin huecos, y coloca cada plugin
+     * después de los plugins que requiere. Devuelve true si ha cambiado el orden entre ellos,
+     * en cuyo caso hay que volver a desplegar para que se aplique.
+     */
+    public static function reorder(): bool
+    {
+        $current = self::enabled();
+
+        // al guardar se reordenan los plugins
+        self::save();
+
+        return self::enabled() !== $current;
+    }
+
     private static function loadFromFile(): void
     {
         $filePath = Tools::folder('MyFiles', self::FILE_NAME);
@@ -407,19 +463,63 @@ final class Plugins
         // repasamos todos los plugins activos para asegurarnos de que cumplen las dependencias
         while (true) {
             foreach (self::$plugins as $key => $plugin) {
-                if ($plugin->enabled && false === $plugin->dependenciesOk(self::enabled())) {
+                if ($plugin->enabled && false === $plugin->dependenciesOk(self::enabled(), true)) {
                     self::$plugins[$key]->enabled = false;
+
+                    // avisamos del motivo y de que el plugin se ha desactivado
+                    if (false === $plugin->compatible) {
+                        Tools::log()->warning($plugin->compatibilityDescription());
+                    }
+                    Tools::log()->notice('plugin-disabled', ['%pluginName%' => $plugin->name]);
+                    Tools::log('core')->notice('plugin-disabled', ['%pluginName%' => $plugin->name]);
                     continue 2;
                 }
             }
             break;
         }
 
+        // reordenamos los plugins activos para que cada uno quede después de los que requiere
+        self::sortEnabled();
+
         // si la carpeta MyFiles no existe, la creamos
         Tools::folderCheckOrCreate(Tools::folder('MyFiles'));
 
         $json = json_encode(self::$plugins, JSON_PRETTY_PRINT);
         file_put_contents(Tools::folder('MyFiles', self::FILE_NAME), $json);
+    }
+
+    /**
+     * Numera los plugins activados desde 1, sin huecos, colocando cada plugin después de los que requiere.
+     */
+    private static function sortEnabled(): void
+    {
+        $current = self::enabled();
+
+        // colocamos primero los plugins cuyos requeridos ya están colocados, respetando el orden actual
+        $sorted = [];
+        $pending = $current;
+        while ($pending) {
+            $next = null;
+            foreach ($pending as $name) {
+                $required = array_intersect(self::get($name)->require, $current);
+                if (empty(array_diff($required, $sorted))) {
+                    $next = $name;
+                    break;
+                }
+            }
+
+            // si ninguno cumple es que hay una dependencia circular: seguimos con el primero
+            $next = $next ?? reset($pending);
+            $sorted[] = $next;
+            $pending = array_values(array_diff($pending, [$next]));
+        }
+
+        // asignamos el nuevo orden, empezando en 1
+        foreach (self::$plugins as $key => $plugin) {
+            $position = array_search($plugin->name, $sorted, true);
+            $order = false === $position ? 0 : $position + 1;
+            self::$plugins[$key]->order = $order;
+        }
     }
 
     private static function testZipFile(ZipArchive &$zipFile, string $zipPath, string $zipName): bool

@@ -19,11 +19,11 @@
 
 namespace FacturaScripts\Core\Controller;
 
+use FacturaScripts\Core\KernelException;
 use FacturaScripts\Core\Lib\ExtendedController\BaseView;
 use FacturaScripts\Core\Lib\ExtendedController\EditController;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
-use FacturaScripts\Dinamic\Model\Almacen;
 use FacturaScripts\Dinamic\Model\Page;
 use FacturaScripts\Dinamic\Model\RoleUser;
 use FacturaScripts\Dinamic\Model\User;
@@ -304,24 +304,13 @@ class EditUser extends EditController
             case 'EditUser':
                 parent::loadData($viewName, $view);
 
+                // si no puede, interrumpimos la petición para que ninguna acción posterior muestre el usuario
                 if (false === $this->allowUpdate()) {
-                    $this->setTemplate('Error/AccessDenied');
-                    break;
+                    throw new KernelException('AccessDenied', Tools::trans('access-denied'));
                 }
 
                 $this->loadHomepageValues();
                 $this->loadLanguageValues();
-
-                // deshabilitamos la columna de empresa si solo hay una empresa
-                if ($this->empresa->count() < 2) {
-                    $view->disableColumn('company');
-                }
-
-                // deshabilitamos la columna de almacén si solo hay un almacén
-                $almacen = new Almacen();
-                if ($almacen->count() < 2) {
-                    $view->disableColumn('warehouse');
-                }
 
                 // deshabilitamos los botones de opciones e imprimir
                 $view->setSettings('btnOptions', false)
@@ -353,7 +342,7 @@ class EditUser extends EditController
                 }
 
                 // si el usuario es admin, ocultamos la pestaña EditRoleUser
-                if ($view->model->admin && array_key_exists('EditRoleUser', $this->views)) {
+                if ($view->model->admin && $this->hasTab('EditRoleUser')) {
                     $this->setSettings('EditRoleUser', 'active', false);
                 }
                 break;
@@ -369,6 +358,12 @@ class EditUser extends EditController
                     Where::orIsNull('nick'),
                 ];
                 $view->loadData('', $where);
+
+                // las opciones se abren con este usuario seleccionado y vuelven a esta pestaña
+                $view->setSettings('rowUrlParams', [
+                    'nick' => $nick,
+                    'url' => $this->getModel()->url('edit') . '&activetab=' . $viewName,
+                ]);
                 break;
         }
     }

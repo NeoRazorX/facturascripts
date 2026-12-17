@@ -34,8 +34,13 @@ use FacturaScripts\Core\Where;
  */
 class APIModel extends APIResourceClass
 {
-    /** @var string[] */
-    private static $excluded_models = ['CodeModel', 'TotalModel'];
+    /**
+     * AttachedFile y ProductoImagen tienen controlador propio (ApiAttachedFiles y ApiProductoImagen)
+     * con comprobaciones que este recurso genérico no hace, así que no se exponen desde aquí.
+     *
+     * @var string[]
+     */
+    private static $excluded_models = ['AttachedFile', 'CodeModel', 'ProductoImagen', 'TotalModel'];
 
     /**
      * ModelClass object.
@@ -135,16 +140,17 @@ class APIModel extends APIResourceClass
         $param0 = empty($this->params) ? '' : $this->params[0];
         $code = $values[$field] ?? $param0;
         if ($this->model->load($code)) {
-            $this->setError(Tools::trans('duplicate-record'), $this->model->toArray());
+            $hidden = $this->model->getApiFieldsToHide();
+            $this->setError(Tools::trans('duplicate-record'), $this->filterHidden($this->model->toArray(), $hidden));
             return false;
         } elseif (empty($values)) {
             $this->setError(Tools::trans('no-data-received-form'));
             return false;
+        } elseif (false === $this->checkWritableFields($values)) {
+            return false;
         }
 
-        foreach ($values as $key => $value) {
-            $this->model->{$key} = $value === 'null' ? null : $value;
-        }
+        $this->setModelValues($values);
 
         return $this->saveResource();
     }
@@ -167,11 +173,11 @@ class APIModel extends APIResourceClass
         } elseif (empty($values)) {
             $this->setError(Tools::trans('no-data-received-form'));
             return false;
+        } elseif (false === $this->checkWritableFields($values)) {
+            return false;
         }
 
-        foreach ($values as $key => $value) {
-            $this->model->{$key} = $value === 'null' ? null : $value;
-        }
+        $this->setModelValues($values);
 
         return $this->saveResource();
     }
@@ -316,7 +322,7 @@ class APIModel extends APIResourceClass
 
             // la columna debe existir en el modelo y no estar oculta
             $column = strpos($field, '.') === false ? $field : substr($field, strpos($field, '.') + 1);
-            if (!in_array($column, $allowedFields, true) || in_array($column, $hidden, true)) {
+            if (!in_array($column, $allowedFields, true) || $this->isHiddenColumn($column, $hidden)) {
                 $badFields[] = $field;
                 continue;
             }
@@ -327,6 +333,22 @@ class APIModel extends APIResourceClass
         return $where;
     }
 
+    /**
+     * Indica si la columna está oculta en la API, entera o por contener alguna clave
+     * json oculta (columna.clave). Por esas columnas no se puede filtrar ni ordenar,
+     * porque permitiría deducir el valor oculto.
+     */
+    private function isHiddenColumn(string $column, array $hidden): bool
+    {
+        foreach ($hidden as $field) {
+            if ($field === $column || str_starts_with($field, $column . '.')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     protected function listAll(): bool
     {
         $filter = $this->request->query->getArray('filter');
@@ -334,6 +356,13 @@ class APIModel extends APIResourceClass
         $offset = $this->request->query->getInt('offset', 0);
         $operation = $this->request->query->getArray('operation');
         $order = $this->request->query->getArray('sort');
+
+        // el conector de cada filtro se concatena en el SQL: solo aceptamos AND u OR
+        $badOperations = array_keys(array_filter($operation, fn($value) => false === Where::isValidOperation($value)));
+        if (!empty($badOperations)) {
+            $this->setError('api: operation not allowed: ' . implode(', ', $badOperations));
+            return false;
+        }
 
         // obtenemos los registros
         $data = [];
@@ -405,6 +434,43 @@ class APIModel extends APIResourceClass
         return false;
     }
 
+    /**
+     * Asigna al modelo los valores recibidos. Los de los campos numéricos se convierten
+     * al tipo del campo, con las mismas reglas que ModelClass::loadFromData(), para que
+     * un importe vacío o no numérico no llegue como cadena a los cálculos del modelo.
+     * El resto de campos se asignan tal cual.
+     *
+     * @param array $values
+     */
+    private function setModelValues(array $values): void
+    {
+        $fields = $this->model->getModelFields();
+        foreach ($values as $key => $value) {
+            if ($value === 'null') {
+                $this->model->{$key} = null;
+                continue;
+            }
+
+            // comprobamos si el tipo lleva longitud u otros parámetros entre paréntesis
+            $type = $fields[$key]['type'] ?? '';
+            if (str_contains($type, '(')) {
+                $type = substr($type, 0, strpos($type, '('));
+            }
+
+            $isInteger = in_array($type, ['integer', 'int'], true);
+            $isFloat = in_array($type, ['decimal', 'double', 'double precision', 'float'], true);
+            if (false === $isInteger && false === $isFloat) {
+                $this->model->{$key} = $value;
+            } elseif (is_numeric($value)) {
+                $this->model->{$key} = $isInteger ? (int)$value : (float)$value;
+            } elseif ($fields[$key]['is_nullable'] !== 'NO' || ($isInteger && $key === $this->model->primaryColumn())) {
+                $this->model->{$key} = null;
+            } else {
+                $this->model->{$key} = $isInteger ? 0 : 0.0;
+            }
+        }
+    }
+
     private function filterOrder(array $order, array $hidden, array &$badFields = []): array
     {
         $allowedFields = array_keys($this->model->getModelFields());
@@ -425,12 +491,19 @@ class APIModel extends APIResourceClass
             }
 
             $column = strpos($field, '.') === false ? $field : substr($field, strpos($field, '.') + 1);
-            if (!in_array($column, $allowedFields, true) || in_array($column, $hidden, true)) {
+            if (!in_array($column, $allowedFields, true) || $this->isHiddenColumn($column, $hidden)) {
                 $badFields[] = $key;
                 continue;
             }
 
-            $result[$key] = $value;
+            // la dirección se concatena en el SQL de los modelos de Core/Model/Base: solo aceptamos ASC o DESC
+            $direction = is_string($value) ? strtoupper(trim($value)) : '';
+            if (!in_array($direction, ['ASC', 'DESC'], true)) {
+                $badFields[] = $key;
+                continue;
+            }
+
+            $result[$key] = $direction;
         }
         return $result;
     }
@@ -460,5 +533,26 @@ class APIModel extends APIResourceClass
         }
 
         return $data;
+    }
+
+    /**
+     * Rechaza la petición si intenta escribir en campos ocultos de la API
+     * (hashes, tokens de sesión, secretos...). Solo se comprueban columnas:
+     * las claves dentro de columnas json (columna.clave) dependen del modelo.
+     *
+     * @param array $values
+     *
+     * @return bool
+     */
+    private function checkWritableFields(array $values): bool
+    {
+        $hidden = array_filter($this->model->getApiFieldsToHide(), fn($field) => strpos($field, '.') === false);
+        $badFields = array_intersect(array_keys($values), $hidden);
+        if (empty($badFields)) {
+            return true;
+        }
+
+        $this->setError('api: fields not allowed: ' . implode(', ', $badFields));
+        return false;
     }
 }

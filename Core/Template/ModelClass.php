@@ -29,7 +29,7 @@ use FacturaScripts\Core\Lib\Import\CSVImport;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Core\WorkQueue;
-use JetBrains\PhpStorm\Deprecated;
+use Throwable;
 
 /**
  * Clase base de la que heredan todos los modelos. Se encarga de la conexión
@@ -286,18 +286,40 @@ abstract class ModelClass
             return true;
         }
 
+        // las extensiones pueden impedir la eliminación antes de que se modifique nada
         if (false === $this->pipeFalse('deleteBefore')) {
             return false;
         }
 
-        $deleted = static::table()
-            ->whereEq(static::primaryColumn(), $this->id())
-            ->delete();
+        // abrimos una transacción, salvo que ya haya una abierta, para no dejar
+        // datos relacionados a medio eliminar si algo falla
+        $newTransaction = false === static::db()->inTransaction() && static::db()->beginTransaction();
+
+        try {
+            $deleted = $this->onDeleteBefore() && static::table()
+                    ->whereEq(static::primaryColumn(), $this->id())
+                    ->delete();
+            if ($deleted) {
+                $this->onDelete();
+            }
+        } catch (Throwable $exception) {
+            if ($newTransaction) {
+                static::db()->rollback();
+            }
+            throw $exception;
+        }
+
         if (false === $deleted) {
+            if ($newTransaction) {
+                static::db()->rollback();
+            }
             return false;
         }
 
-        $this->onDelete();
+        if ($newTransaction) {
+            static::db()->commit();
+        }
+
         $this->syncOriginal();
         $this->clearCache();
 
@@ -363,7 +385,8 @@ abstract class ModelClass
 
     /**
      * Devuelve los nombres de campos que no deben exponerse en la API
-     * (ni en GET, ni en el schema). Los modelos con datos sensibles
+     * (ni en GET, ni en el schema). Tampoco se pueden escribir mediante
+     * POST o PUT, salvo las claves de columnas json. Los modelos con datos sensibles
      * deben sobrescribir este método fusionando con parent::getApiFieldsToHide().
      *
      * @return string[]
@@ -458,17 +481,21 @@ abstract class ModelClass
     public function isDirty(?string $key = null): bool
     {
         if ($key === null) {
-            $current = [];
-            foreach (array_keys($this->getModelFields()) as $key) {
-                $current[$key] = $this->{$key};
-            }
-            return $current !== $this->original;
+            // sin valores originales (modelo nuevo) se considera modificado
+            return empty($this->original) || !empty($this->getDirty());
         }
 
         $current = $this->{$key} ?? null;
         $original = $this->original[$key] ?? null;
 
-        return $current !== $original;
+        // comparamos los valores convertidos al tipo del campo, igual que en loadFromData(),
+        // para no marcar como modificado un '5' frente a un 5, o una fecha en otro formato
+        $field = $this->getModelFields()[$key] ?? null;
+        if ($field === null || !is_scalar($current ?? '') || !is_scalar($original ?? '')) {
+            return $current !== $original;
+        }
+
+        return $this->getValueForField($field, $current) !== $this->getValueForField($field, $original);
     }
 
     /**
@@ -548,20 +575,7 @@ abstract class ModelClass
                 continue;
             }
 
-            // comprobamos si es un varchar (con longitud establecida) u otro tipo de dato
-            $field = $fields[$key];
-            $type = !str_contains($field['type'], '(') ?
-                $field['type'] :
-                substr($field['type'], 0, strpos($field['type'], '('));
-
-            $this->{$key} = match ($type) {
-                'tinyint', 'boolean' => $this->getBoolValueForField($field, $value),
-                'integer', 'int' => $this->getIntegerValueForField($field, $value),
-                'decimal', 'double', 'double precision', 'float' => $this->getFloatValueForField($field, $value),
-                'date' => empty($value) ? null : Tools::date($value),
-                'datetime', 'timestamp' => empty($value) ? null : Tools::dateTime($value),
-                default => ($value === null && $field['is_nullable'] === 'NO') ? '' : $value,
-            };
+            $this->{$key} = $this->getValueForField($fields[$key], $value);
         }
 
         if ($sync) {
@@ -680,10 +694,6 @@ abstract class ModelClass
      * @return mixed
      * @deprecated Usar id() en su lugar
      */
-    #[Deprecated(
-        reason: 'Usar id() en su lugar',
-        replacement: '%class%->id()',
-    )]
     public function primaryColumnValue()
     {
         return $this->{static::primaryColumn()};
@@ -1030,6 +1040,30 @@ abstract class ModelClass
     }
 
     /**
+     * Convierte un valor al tipo de dato definido por el campo.
+     *
+     * @param array $field
+     * @param mixed $value
+     * @return mixed
+     */
+    private function getValueForField(array $field, $value)
+    {
+        // comprobamos si es un varchar (con longitud establecida) u otro tipo de dato
+        $type = !str_contains($field['type'], '(') ?
+            $field['type'] :
+            substr($field['type'], 0, strpos($field['type'], '('));
+
+        return match ($type) {
+            'tinyint', 'boolean' => $this->getBoolValueForField($field, $value),
+            'integer', 'int' => $this->getIntegerValueForField($field, $value),
+            'decimal', 'double', 'double precision', 'float' => $this->getFloatValueForField($field, $value),
+            'date' => empty($value) ? null : Tools::date($value),
+            'datetime', 'timestamp' => empty($value) ? null : Tools::dateTime($value),
+            default => ($value === null && $field['is_nullable'] === 'NO') ? '' : $value,
+        };
+    }
+
+    /**
      * Define una relación uno a muchos.
      *
      * @param string $modelName
@@ -1085,6 +1119,15 @@ abstract class ModelClass
     protected function onDelete(): void
     {
         $this->pipe('onDelete');
+    }
+
+    /**
+     * Este método se llama antes de eliminar el registro, después de las extensiones deleteBefore.
+     * Es el lugar para eliminar los datos relacionados. Si devuelve false, se cancela la eliminación.
+     */
+    protected function onDeleteBefore(): bool
+    {
+        return true;
     }
 
     /**

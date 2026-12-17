@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -74,24 +74,17 @@ class WidgetAutocomplete extends WidgetSelect
         $inputHtml = $this->inputHtml();
         $labelHtml = '<label class="mb-0">' . $this->onclickHtml(Tools::trans($title), $titleurl) . '</label>';
 
-        if ('' === $this->value || null === $this->value) {
-            return '<input type="hidden" name="' . $this->fieldname . '" value="' . $this->value . '"/>'
-                . '<div class="mb-3">'
-                . $labelHtml
-                . '<div class="input-group">'
-                . '<span class="input-group-text"><i class="fa-solid fa-search fa-fw"></i></span>'
-                . $inputHtml
-                . '</div>'
-                . $descriptionHtml
-                . '</div>';
-        }
+        // a la derecha del campo: la lupa si no hay valor, o el botón para quitarlo si lo hay
+        $addonHtml = '' === $this->value || null === $this->value ?
+            '<span class="input-group-text"><i class="fa-solid fa-search fa-fw"></i></span>' :
+            $this->inputGroupClearBtn();
 
-        return '<input type="hidden" name="' . $this->fieldname . '" value="' . $this->value . '"/>'
+        return '<input type="hidden" name="' . $this->fieldname . '" value="' . $this->escapeHtml($this->value) . '"/>'
             . '<div class="mb-3">'
             . $labelHtml
             . '<div class="input-group">'
-            . $this->inputGroupClearBtn()
             . $inputHtml
+            . $addonHtml
             . '</div>'
             . $descriptionHtml
             . '</div>';
@@ -123,9 +116,9 @@ class WidgetAutocomplete extends WidgetSelect
     protected function assets(): void
     {
         $route = Tools::config('route');
-        AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css?v=' . Tools::date(), 2);
-        AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js?v=' . Tools::date(), 2);
-        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetAutocomplete.js?v=' . Tools::date());
+        AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
+        AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetAutocomplete.js');
     }
 
     /**
@@ -137,9 +130,10 @@ class WidgetAutocomplete extends WidgetSelect
             return '<span class="input-group-text"><i class="fa-solid fa-search fa-fw"></i></span>';
         }
 
-        return '<button class="btn btn-spin-action btn-warning" type="button" onclick="this.form.' . $this->fieldname
-            . '.value = \'\'; this.form.onsubmit(); this.form.submit();">'
-            . '<i class="fa-solid fa-times" aria-hidden="true"></i>'
+        // quita el valor sin enviar el formulario: el cambio se guarda cuando el usuario pulse guardar
+        return '<button class="input-group-text" type="button" title="' . Tools::trans('clear') . '"'
+            . ' onclick="return widgetAutocompleteClear(this);">'
+            . '<i class="fa-solid fa-delete-left fa-fw" aria-hidden="true"></i>'
             . '</button>';
     }
 
@@ -152,12 +146,13 @@ class WidgetAutocomplete extends WidgetSelect
     protected function inputHtml($type = 'text', $extraClass = 'widget-autocomplete')
     {
         $class = $this->combineClasses($this->css('form-control'), $this->class, $extraClass);
-        return '<input type="' . $type . '" value="' . $this->getSelected() . '" class="' . $class . '"'
+        return '<input type="' . $type . '" value="' . $this->escapeHtml($this->getSelected()) . '" class="' . $class . '"'
             . ' data-field="' . $this->fieldname . '"'
             . ' data-source="' . $this->source . '"'
             . ' data-fieldcode="' . $this->fieldcode . '"'
             . ' data-fieldtitle="' . $this->fieldtitle . '"'
             . ' data-fieldfilter="' . $this->fieldfilter . '"'
+            . ' data-fieldsign="' . $this->fieldSign() . '"'
             . ' data-strict="' . $this->strictStr() . '"'
             . $this->inputHtmlExtraParams() . '/>';
     }

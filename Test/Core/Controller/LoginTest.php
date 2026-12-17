@@ -20,10 +20,19 @@
 namespace FacturaScripts\Test\Core\Controller;
 
 use FacturaScripts\Core\Controller\Login;
+use FacturaScripts\Core\DataSrc\Empresas;
+use FacturaScripts\Core\Lib\MultiRequestProtection;
+use FacturaScripts\Core\Request;
+use FacturaScripts\Core\Tools;
+use FacturaScripts\Dinamic\Model\User;
+use FacturaScripts\Test\Traits\RandomDataTrait;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 
 final class LoginTest extends TestCase
 {
+    use RandomDataTrait;
+
     /** @var Login */
     private $controller;
 
@@ -36,6 +45,7 @@ final class LoginTest extends TestCase
     protected function tearDown(): void
     {
         $this->controller->clearIncidents();
+        (new MultiRequestProtection())->clearSeed();
     }
 
     public function testBlockIP(): void
@@ -172,8 +182,284 @@ final class LoginTest extends TestCase
         $this->assertFalse($this->controller->userHasManyIncidents($ip, $user));
     }
 
+    public function testReservedAttemptsCountWhileInFlight(): void
+    {
+        // los intentos simultáneos se reservan antes de verificar la contraseña,
+        // así que los que siguen en curso ya cuentan para el umbral
+        $ip = $this->getRandomIp();
+        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
+            $this->assertNotNull($this->controller->reserveAttempt($ip, 'user' . $i));
+        }
+
+        // el siguiente intento se bloquea, aunque ninguno de los anteriores haya terminado
+        $this->assertNull($this->controller->reserveAttempt($ip, 'another-user'));
+        $this->assertTrue($this->controller->userHasManyIncidents($ip));
+    }
+
+    public function testReleaseAttemptOnlyRemovesThatAttempt(): void
+    {
+        // dejamos la IP y el usuario a un incidente del umbral
+        $ip = $this->getRandomIp();
+        $user = 'dave';
+        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT - 1; $i++) {
+            $this->controller->saveIncident($ip, $user);
+        }
+
+        // el intento reservado alcanza el umbral
+        $attempt = $this->controller->reserveAttempt($ip, $user);
+        $this->assertNotNull($attempt);
+        $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
+
+        // al liberarlo, los incidentes anteriores se mantienen
+        $this->controller->releaseAttempt($attempt);
+        $this->assertFalse($this->controller->userHasManyIncidents($ip, $user));
+
+        // un identificador vacío no libera los incidentes sin reserva
+        $this->controller->releaseAttempt('');
+        $this->controller->saveIncident($ip, $user);
+        $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
+    }
+
+    public function testLoginOnlyCountsFailedAttempts(): void
+    {
+        // usuario con 2FA, para que el login correcto termine sin redirigir
+        $password = 'test-password-' . bin2hex(random_bytes(4));
+        $user = $this->getRandomUser();
+        $user->setPassword($password);
+        $user->enableTwoFactor('ABCDEFGHIJKLMNOP');
+        $this->assertTrue($user->save());
+
+        $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
+        $ip = $this->getRandomIp();
+        $_SERVER['REMOTE_ADDR'] = $ip;
+
+        try {
+            // los logins correctos liberan el intento reservado y no cuentan como incidentes
+            for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
+                $this->login($user->nick, $password);
+            }
+            $this->assertFalse($this->controller->userHasManyIncidents($ip, $user->nick));
+            $this->assertSame($user->nick, $this->controller->two_factor_user);
+
+            // los fallidos sí cuentan, hasta bloquear la IP y el usuario
+            for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
+                $this->login($user->nick, 'wrong-password');
+            }
+            $this->assertTrue($this->controller->userHasManyIncidents($ip));
+            $this->assertTrue($this->controller->userHasManyIncidents($this->getRandomIp(), $user->nick));
+        } finally {
+            if (null === $previousIp) {
+                unset($_SERVER['REMOTE_ADDR']);
+            } else {
+                $_SERVER['REMOTE_ADDR'] = $previousIp;
+            }
+            $user->delete();
+        }
+    }
+
+    public function testChangePasswordNeedsSecret(): void
+    {
+        // el sufijo numérico garantiza que la contraseña cumple la política aunque el hex no traiga dígitos
+        $oldPassword = 'Old-password-' . bin2hex(random_bytes(4)) . '1';
+        $newPassword = 'New-password-' . bin2hex(random_bytes(4)) . '2';
+        $user = $this->getRandomUser();
+        $user->setPassword($oldPassword);
+        $this->assertTrue($user->save());
+
+        $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
+        $ip = $this->getRandomIp();
+        $_SERVER['REMOTE_ADDR'] = $ip;
+
+        try {
+            // sin contraseña de base de datos ni clave de recuperación, nunca se cambia la contraseña
+            $controller = new TestableLogin('Login', '/login');
+            $controller->recoverySecret = '';
+            for ($i = 0; $i <= Login::MAX_INCIDENT_COUNT; $i++) {
+                $this->changePassword($controller, $user->nick, $newPassword, '');
+            }
+            $this->assertTrue($this->reloadUser($user)->verifyPassword($oldPassword), 'changed-with-empty-secret');
+
+            // y esos intentos no cuentan como incidentes, porque no hay secreto que adivinar
+            $this->assertFalse($controller->userHasManyIncidents($ip, $user->nick));
+
+            // con clave de recuperación, una clave vacía o incorrecta no sirve
+            $controller->recoverySecret = 'recovery-' . bin2hex(random_bytes(4));
+            $this->changePassword($controller, $user->nick, $newPassword, '');
+            $this->changePassword($controller, $user->nick, $newPassword, 'wrong-key');
+            $this->assertTrue($this->reloadUser($user)->verifyPassword($oldPassword), 'changed-with-wrong-secret');
+
+            // la clave correcta sí cambia la contraseña
+            $this->changePassword($controller, $user->nick, $newPassword, $controller->recoverySecret);
+            $this->assertTrue(
+                $this->reloadUser($user)->verifyPassword($newPassword),
+                'not-changed-with-secret: ' . json_encode(array_column(Tools::log()->read(), 'original'))
+            );
+        } finally {
+            if (null === $previousIp) {
+                unset($_SERVER['REMOTE_ADDR']);
+            } else {
+                $_SERVER['REMOTE_ADDR'] = $previousIp;
+            }
+            $user->delete();
+        }
+    }
+
+    public function testRecoverySecretIsDbPasswordWhenSet(): void
+    {
+        // con contraseña de base de datos, el secreto es esa contraseña
+        $dbPassword = (string)Tools::config('db_pass', '');
+        if ('' === $dbPassword) {
+            $this->markTestSkipped('database-without-password');
+        }
+
+        $this->assertSame($dbPassword, $this->invoke('getRecoverySecret', []));
+    }
+
+    public function testTitleBeforeAndAfterWizard(): void
+    {
+        $homepage = Tools::settings('default', 'homepage');
+
+        try {
+            // antes del asistente no se muestra el nombre provisional de la empresa
+            Tools::settingsSet('default', 'homepage', null);
+            $this->runController();
+            $this->assertSame('FacturaScripts', $this->controller->title);
+
+            // después del asistente se muestra el nombre de la empresa
+            Tools::settingsSet('default', 'homepage', 'Root');
+            $this->runController();
+            $this->assertSame(Empresas::default()->nombrecorto, $this->controller->title);
+        } finally {
+            Tools::settingsSet('default', 'homepage', $homepage);
+        }
+    }
+
+    public function testFormTokenIgnoresStaleNickCookie(): void
+    {
+        // el formulario de login genera el token sin nick
+        $token = $this->newToken('');
+
+        // aunque el navegador conserve la cookie fsNick de una sesión anterior, el token es válido
+        $request = new Request([
+            'cookies' => ['fsNick' => 'admin'],
+            'request' => ['multireqtoken' => $token],
+        ]);
+        $this->assertTrue($this->invoke('validateFormToken', [$request]));
+    }
+
+    public function testLogoutTokenRequiresNick(): void
+    {
+        // el enlace de cerrar sesión se genera en páginas con sesión, con el nick en la semilla
+        $request = new Request([
+            'cookies' => ['fsNick' => 'admin'],
+            'query' => ['multireqtoken' => $this->newToken('admin')],
+        ]);
+        $this->assertTrue($this->invoke('checkFormToken', [$request, 'admin']));
+
+        // un token sin el nick no sirve para cerrar la sesión de ese usuario
+        $request = new Request([
+            'cookies' => ['fsNick' => 'admin'],
+            'query' => ['multireqtoken' => $this->newToken('')],
+        ]);
+        $this->assertFalse($this->invoke('checkFormToken', [$request, 'admin']));
+    }
+
+    public function testMissingUserNameDoesNotFail(): void
+    {
+        $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
+        $ip = $this->getRandomIp();
+        $_SERVER['REMOTE_ADDR'] = $ip;
+
+        try {
+            // un formulario sin el nombre de usuario no debe provocar un TypeError
+            foreach (['changePasswordAction', 'twoFactorValidationAction'] as $action) {
+                $request = new Request([
+                    'request' => ['multireqtoken' => $this->newToken('')],
+                ]);
+                $this->invoke($action, [$request]);
+            }
+
+            // la verificación en dos pasos sin usuario cuenta como incidente de la IP
+            $incidents = array_filter($this->invoke('getIpList', []), function ($item) use ($ip) {
+                return $item['ip'] === $ip;
+            });
+            $this->assertNotEmpty($incidents);
+        } finally {
+            if (null === $previousIp) {
+                unset($_SERVER['REMOTE_ADDR']);
+            } else {
+                $_SERVER['REMOTE_ADDR'] = $previousIp;
+            }
+        }
+    }
+
+    private function changePassword(Login $controller, string $nick, string $password, string $secret): void
+    {
+        $request = new Request([
+            'request' => [
+                'fsNewUserPasswd' => $nick,
+                'fsNewPasswd' => $password,
+                'fsNewPasswd2' => $password,
+                'fsDbPasswd' => $secret,
+                'multireqtoken' => $this->newToken(''),
+            ],
+        ]);
+        (new ReflectionMethod(Login::class, 'changePasswordAction'))->invokeArgs($controller, [$request]);
+    }
+
     private function getRandomIp(): string
     {
         return rand(1, 255) . '.' . rand(1, 255) . '.' . rand(1, 255) . '.' . rand(1, 255);
+    }
+
+    private function invoke(string $method, array $args)
+    {
+        return (new ReflectionMethod(Login::class, $method))->invokeArgs($this->controller, $args);
+    }
+
+    private function login(string $nick, string $password): void
+    {
+        $request = new Request([
+            'request' => [
+                'fsNick' => $nick,
+                'fsPassword' => $password,
+                'multireqtoken' => $this->newToken(''),
+            ],
+        ]);
+        $this->invoke('loginAction', [$request]);
+    }
+
+    private function newToken(string $seed): string
+    {
+        $multiRequestProtection = new MultiRequestProtection();
+        $multiRequestProtection->clearSeed();
+        $multiRequestProtection->addSeed($seed);
+        return $multiRequestProtection->newToken();
+    }
+
+    private function reloadUser(User $user): User
+    {
+        $reloaded = new User();
+        $this->assertTrue($reloaded->load($user->nick));
+        return $reloaded;
+    }
+
+    private function runController(): void
+    {
+        // run() imprime la página de login, que no necesitamos
+        ob_start();
+        $this->controller->run();
+        ob_end_clean();
+    }
+}
+
+final class TestableLogin extends Login
+{
+    /** @var string */
+    public $recoverySecret = '';
+
+    protected function getRecoverySecret(): string
+    {
+        return $this->recoverySecret;
     }
 }

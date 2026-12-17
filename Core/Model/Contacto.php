@@ -33,7 +33,16 @@ use FacturaScripts\Dinamic\Model\Cliente as DinCliente;
 use FacturaScripts\Dinamic\Model\Proveedor as DinProveedor;
 
 /**
- * Description of crm_contacto
+ * Un contacto o dirección. Puede estar vinculado a un cliente (codcliente)
+ * o a un proveedor (codproveedor), y ser su contacto por defecto.
+ *
+ * Sincronización de email, telefono1 y telefono2 con el cliente o proveedor:
+ * - Del cliente o proveedor al contacto por defecto: automática. Cliente::onUpdate()
+ *   y Proveedor::onUpdate() trasladan los cambios, solo en los campos donde el
+ *   contacto conservaba el valor anterior.
+ * - Del contacto al cliente o proveedor: este modelo no la hace. Guardar un contacto
+ *   nunca modifica su cliente o proveedor; si tu código lo necesita, debe hacerlo él,
+ *   como EditContacto::updateRelations() cuando el usuario edita el contacto.
  *
  * @author Carlos García Gómez <carlos@facturascripts.com>
  */
@@ -178,7 +187,6 @@ class Contacto extends ModelClass
             $cliente->codagente = $this->codagente;
             $cliente->codproveedor = $this->codproveedor;
             $cliente->email = $this->email;
-            $cliente->fax = $this->fax;
             $cliente->idcontactoenv = $this->idcontacto;
             $cliente->idcontactofact = $this->idcontacto;
             $cliente->langcode = $this->langcode;
@@ -211,7 +219,6 @@ class Contacto extends ModelClass
             $proveedor->cifnif = $this->cifnif ?? '';
             $proveedor->codcliente = $this->codcliente;
             $proveedor->email = $this->email;
-            $proveedor->fax = $this->fax;
             $proveedor->idcontacto = $this->idcontacto;
             $proveedor->langcode = $this->langcode;
             $proveedor->nombre = $this->fullName();
@@ -240,6 +247,34 @@ class Contacto extends ModelClass
         new Proveedor();
 
         return parent::install();
+    }
+
+    /**
+     * Indica si es el contacto predeterminado de facturación o de envío de algún cliente.
+     * Los controladores lo usan para impedir que el usuario lo elimine por error;
+     * delete() no lo comprueba: desvincula el contacto de sus clientes y lo elimina.
+     */
+    public function isCustomerDefault(): bool
+    {
+        if (empty($this->idcontacto)) {
+            return false;
+        }
+
+        return DinCliente::table()->whereEq('idcontactofact', $this->idcontacto)->count() > 0
+            || DinCliente::table()->whereEq('idcontactoenv', $this->idcontacto)->count() > 0;
+    }
+
+    /**
+     * Indica si es el contacto predeterminado de algún proveedor. Igual que con
+     * isCustomerDefault(), solo los controladores impiden eliminarlo.
+     */
+    public function isSupplierDefault(): bool
+    {
+        if (empty($this->idcontacto)) {
+            return false;
+        }
+
+        return DinProveedor::table()->whereEq('idcontacto', $this->idcontacto)->count() > 0;
     }
 
     protected function onDelete(): void
@@ -282,10 +317,13 @@ class Contacto extends ModelClass
             return false;
         }
 
+        // si no hay descripción, la generamos a partir del nombre o la dirección,
+        // recortada a la longitud de la columna (100), que es menor que la de ambos campos
         if (empty($this->descripcion)) {
-            $this->descripcion = empty($this->codcliente) && empty($this->codproveedor) ?
+            $description = empty($this->codcliente) && empty($this->codproveedor) ?
                 $this->fullName() :
                 $this->direccion;
+            $this->descripcion = Tools::textBreak($description, 100);
         }
 
         $this->apartado = Tools::noHtml($this->apartado) ?? '';
