@@ -39,8 +39,14 @@ class CronJob extends ModelClass
 {
     use ModelTrait;
 
+    /** @var int Segundos durante los que un archivo de hilo recién creado se considera vivo. */
+    const LOCK_GRACE_SECONDS = 10;
+
     /** @var int */
     const STALE_HOURS = 6;
+
+    /** @var string Carpeta donde cada ejecución en curso mantiene bloqueado su archivo. */
+    const THREADS_PATH = 'MyFiles/Tmp/CronJob';
 
     /** @var string Fecha y hora de la última ejecución del trabajo. */
     public $date;
@@ -414,27 +420,40 @@ class CronJob extends ModelClass
     }
 
     /**
-     * Si el job lleva más de STALE_HOURS horas en ejecución, se considera un
-     * proceso zombie (murió sin liberar el contador) y se libera.
+     * Comprueba los hilos del job y libera los zombies (murieron sin liberar el contador).
+     * Cada ejecución mantiene bloqueado un archivo en THREADS_PATH: si el archivo sigue
+     * ahí pero nadie lo bloquea, su proceso ha muerto. Si el contador indica más hilos
+     * que archivos hay (no se pudieron crear o se vació la carpeta temporal), se liberan
+     * cuando el job lleva más de STALE_HOURS horas en ejecución.
      *
-     * @return bool True si el job estaba zombie y se ha liberado.
+     * @return bool True si el job tenía hilos zombies y se han liberado.
      */
     public function releaseIfStale(): bool
     {
-        if ($this->running <= 0) {
-            return false;
-        }
+        [$alive, $dead] = $this->threadCount();
 
-        if (strtotime($this->date) >= $this->getCurrentTimestamp() - (self::STALE_HOURS * 3600)) {
-            return false;
+        if ($dead === 0) {
+            if ($this->running <= $alive) {
+                // el contador se quedó corto: lo igualamos a los hilos que siguen vivos
+                if ($this->running < $alive) {
+                    $this->running = $alive;
+                    $this->save();
+                }
+                return false;
+            }
+
+            // faltan archivos, así que solamente podemos guiarnos por la antigüedad
+            if (strtotime($this->date) >= $this->getCurrentTimestamp() - (self::STALE_HOURS * 3600)) {
+                return false;
+            }
         }
 
         Tools::log('cron')->warning('cron-stale-job-released', [
             '%jobName%' => $this->jobname,
         ]);
 
-        $this->running = 0;
-        $this->done = true;
+        $this->running = $alive;
+        $this->done = $alive === 0;
         $this->failed = true;
         $this->fails++;
         return $this->save();
@@ -462,11 +481,18 @@ class CronJob extends ModelClass
         $this->start = $this->getCurrentMicrotime();
         $this->done = false;
         $this->failed = false;
-        $this->running++;
         $this->last_duration = $this->duration;
         $this->duration = 0.0;
         $this->date = $this->getCurrentDateTime();
-        if (false === $this->save()) {
+
+        // los jobs nuevos se guardan antes, porque el archivo del hilo necesita el id
+        $saved = false === empty($this->id) || $this->save();
+        $thread = $saved ? $this->threadStart() : null;
+
+        // el número de hilos es el de archivos bloqueados, más este si no se ha podido crear el suyo
+        $this->running = $this->threadCount()[0] + (null === $thread ? 1 : 0);
+        if (false === $saved || false === $this->save()) {
+            $this->threadEnd($thread);
             Tools::log('cron')->error('Error saving cronjob', [
                 'jobname' => $this->jobname,
                 'pluginname' => $this->pluginname,
@@ -498,7 +524,7 @@ class CronJob extends ModelClass
             $this->done = true;
             $this->failed = true;
             $this->fails++;
-            $this->running--;
+            $this->threadEnd($thread);
             $this->save();
 
             return false;
@@ -511,7 +537,7 @@ class CronJob extends ModelClass
         $this->duration = round($this->getCurrentMicrotime() - $this->start, 5);
         $this->done = true;
         $this->failed = false;
-        $this->running--;
+        $this->threadEnd($thread);
         $this->daily_exec++;
         $this->save();
 
@@ -630,7 +656,15 @@ class CronJob extends ModelClass
             Where::in('jobname', $jobs) :
             Where::notEq('jobname', $this->jobname);
 
-        $this->overlapping = $this->count($whereRunning) > 0;
+        // antes de darlos por activos, liberamos los que tengan hilos zombies
+        $this->overlapping = false;
+        foreach (static::all($whereRunning) as $job) {
+            $job->releaseIfStale();
+            if (false === $job->done) {
+                $this->overlapping = true;
+                break;
+            }
+        }
 
         return $this;
     }
@@ -735,5 +769,115 @@ class CronJob extends ModelClass
         }
 
         $this->frequency = substr($method . '(' . implode(', ', $params) . ')', 0, 50);
+    }
+
+    /**
+     * Cuenta los hilos del job a partir de sus archivos en THREADS_PATH y elimina
+     * los archivos de los hilos muertos.
+     *
+     * @return int[] Número de hilos vivos y número de hilos muertos.
+     */
+    private function threadCount(): array
+    {
+        $alive = 0;
+        $dead = 0;
+        $folder = Tools::folder(self::THREADS_PATH);
+        if (empty($this->id) || false === is_dir($folder)) {
+            return [$alive, $dead];
+        }
+
+        clearstatcache();
+        $prefix = $this->id . '_';
+        foreach (scandir($folder) ?: [] as $name) {
+            if (false === str_starts_with($name, $prefix) || false === str_ends_with($name, '.lock')) {
+                continue;
+            }
+
+            $file = $folder . DIRECTORY_SEPARATOR . $name;
+            $handle = @fopen($file, 'r+');
+            if (false === $handle) {
+                // lo acaba de eliminar el proceso que lo creó
+                continue;
+            }
+
+            $wouldBlock = 0;
+            if (flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
+                // nadie lo bloquea: su proceso ha muerto, salvo que lo acabe de crear
+                $isDead = (int)filemtime($file) < time() - self::LOCK_GRACE_SECONDS;
+                flock($handle, LOCK_UN);
+            } elseif ($wouldBlock) {
+                // su proceso lo mantiene bloqueado
+                $isDead = false;
+            } else {
+                // el sistema de archivos no admite bloqueos, solamente queda la antigüedad
+                $isDead = (int)filemtime($file) < time() - (self::STALE_HOURS * 3600);
+            }
+            fclose($handle);
+
+            if ($isDead) {
+                @unlink($file);
+                $dead++;
+                continue;
+            }
+
+            $alive++;
+        }
+
+        return [$alive, $dead];
+    }
+
+    /**
+     * Elimina el archivo del hilo y actualiza el contador con los hilos que siguen vivos.
+     * Si encuentra hilos muertos de otras ejecuciones, los cuenta como fallos.
+     *
+     * @param array|null $thread Recurso y ruta del archivo devueltos por threadStart().
+     */
+    private function threadEnd(?array $thread): void
+    {
+        if (null !== $thread) {
+            // eliminamos antes de desbloquear, para que nadie lo tome por un hilo muerto
+            @unlink($thread[1]);
+            flock($thread[0], LOCK_UN);
+            fclose($thread[0]);
+
+            // en Windows no se puede eliminar un archivo abierto
+            if (file_exists($thread[1])) {
+                @unlink($thread[1]);
+            }
+        }
+
+        [$alive, $dead] = $this->threadCount();
+        $this->running = $alive;
+        if ($dead > 0) {
+            Tools::log('cron')->warning('cron-stale-job-released', [
+                '%jobName%' => $this->jobname,
+            ]);
+            $this->fails++;
+        }
+    }
+
+    /**
+     * Crea el archivo del hilo y lo mantiene bloqueado. Si el proceso muere,
+     * el sistema operativo libera el bloqueo y el hilo se detecta como muerto.
+     *
+     * @return array|null Recurso y ruta del archivo, null si no se ha podido crear.
+     */
+    private function threadStart(): ?array
+    {
+        $folder = Tools::folder(self::THREADS_PATH);
+        if (empty($this->id) || false === @Tools::folderCheckOrCreate($folder)) {
+            return null;
+        }
+
+        $file = $folder . DIRECTORY_SEPARATOR . $this->id . '_' . getmypid() . '_' . uniqid() . '.lock';
+        $handle = @fopen($file, 'c');
+        if (false === $handle) {
+            return null;
+        }
+
+        // con permisos de escritura para otros procesos (web, CLI, etc.), que deben poder comprobarlo
+        @chmod($file, 0666);
+        flock($handle, LOCK_EX);
+        return [$handle, $file];
     }
 }

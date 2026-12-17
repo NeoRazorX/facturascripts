@@ -26,6 +26,38 @@ function listFilterAutocompleteGetData(formId, formData, term) {
     return formData;
 }
 
+function listFilterAutocompleteHighlight(container, text, term) {
+    // resalta en negrita las coincidencias con el texto buscado, sin interpretar HTML
+    text = String(text);
+    var search = String(term || "").trim().toLowerCase();
+    var lower = text.toLowerCase();
+    var pos = 0;
+    var idx = search === "" ? -1 : lower.indexOf(search, pos);
+    while (idx !== -1) {
+        container.append(document.createTextNode(text.substring(pos, idx)));
+        container.append($("<strong>").text(text.substring(idx, idx + search.length)));
+        pos = idx + search.length;
+        idx = lower.indexOf(search, pos);
+    }
+    container.append(document.createTextNode(text.substring(pos)));
+    return container;
+}
+
+function listFilterAutocompleteRenderItem(ul, item, term) {
+    // la descripción a la izquierda y el código, más discreto, a la derecha
+    var wrapper = $("<div>").addClass("d-flex justify-content-between align-items-center gap-3");
+    if (item.key === null) {
+        wrapper.append($("<span>").addClass("opacity-75").text(item.value));
+        return $("<li>").append(wrapper).appendTo(ul);
+    }
+
+    wrapper.append(listFilterAutocompleteHighlight($("<span>"), item.value, term));
+    if (String(item.key) !== String(item.value)) {
+        wrapper.append(listFilterAutocompleteHighlight($("<span>").addClass("small opacity-75 text-nowrap"), item.key, term));
+    }
+    return $("<li>").append(wrapper).appendTo(ul);
+}
+
 $(document).ready(function () {
     $(".filter-autocomplete").each(function () {
         var data = {
@@ -45,15 +77,7 @@ $(document).ready(function () {
                     data: listFilterAutocompleteGetData(formId, data, request.term),
                     dataType: "json",
                     success: function (results) {
-                        var values = [];
-                        results.forEach(function (element) {
-                            if (element.key === null || element.key === element.value) {
-                                values.push(element);
-                            } else {
-                                values.push({key: element.key, value: element.key + " | " + element.value});
-                            }
-                        });
-                        response(values);
+                        response(results);
                     },
                     error: function (msg) {
                         alert(msg.status + " " + msg.responseText);
@@ -62,16 +86,11 @@ $(document).ready(function () {
             },
             select: function (event, ui) {
                 $("form[id=" + formId + "] input[name=" + data.name + "]").val(ui.item.key);
-                if (ui.item.key !== null) {
-                    var value = ui.item.value.split(" | ");
-                    if (value.length > 1) {
-                        ui.item.value = value[1];
-                    } else {
-                        ui.item.value = value[0];
-                    }
-                }
-                $(this).form().submit();
+                // .form() era un método de jQuery UI que ya no existe
+                $(this.form).trigger("submit");
             }
-        });
+        }).autocomplete("instance")._renderItem = function (ul, item) {
+            return listFilterAutocompleteRenderItem(ul, item, this.term);
+        };
     });
 });

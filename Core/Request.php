@@ -140,7 +140,7 @@ final class Request
     /** URL absoluta completa: protocolo, host, path y query string. */
     public function fullUrl(): string
     {
-        return $this->protocol() . '://' . $this->host() . $this->urlWithQuery();
+        return $this->scheme() . '://' . $this->host() . $this->urlWithQuery();
     }
 
     /**
@@ -376,6 +376,16 @@ final class Request
         return Session::getClientIp();
     }
 
+    /**
+     * Indica si la petición se ha realizado por HTTPS, según la variable HTTPS del servidor.
+     * No se tienen en cuenta las cabeceras de proxy, como X-Forwarded-Proto.
+     */
+    public function isSecure(): bool
+    {
+        $https = $_SERVER['HTTPS'] ?? '';
+        return !empty($https) && strtolower((string)$https) !== 'off';
+    }
+
     /** Comprueba si el método HTTP coincide con el indicado (GET, POST, etc.). */
     public function isMethod(string $method): bool
     {
@@ -476,10 +486,10 @@ final class Request
             $this->request->get($key, $default);
     }
 
-    /** Indica si la petición se ha realizado por HTTPS. */
-    public function isSecure(): bool
+    /** Esquema de la petición: https o http. */
+    public function scheme(): string
     {
-        return $this->protocol() === 'https';
+        return $this->isSecure() ? 'https' : 'http';
     }
 
     /**

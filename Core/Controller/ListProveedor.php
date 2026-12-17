@@ -27,6 +27,7 @@ use FacturaScripts\Core\Lib\ExtendedController\ListController;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\InvoiceOperation;
+use FacturaScripts\Dinamic\Model\Contacto;
 
 /**
  * Controlador para listar los elementos del modelo Proveedor
@@ -146,5 +147,27 @@ class ListProveedor extends ListController
             }
         }
         $this->addFilterSelect($viewName, 'vat-exception', 'vat-exception', 'excepcioniva', $vatExceptions);
+    }
+
+    protected function deleteAction(): bool
+    {
+        // impedimos eliminar por error el contacto predeterminado de un cliente o proveedor
+        if ($this->active === 'ListContacto') {
+            $codes = $this->request->request->getArray('codes');
+            $codes[] = $this->request->input('code');
+            foreach ($codes as $code) {
+                $contact = new Contacto();
+                if (empty($code) || false === $contact->load($code)) {
+                    continue;
+                }
+
+                if ($contact->isCustomerDefault() || $contact->isSupplierDefault()) {
+                    Tools::log()->warning('default-not-deletable');
+                    return false;
+                }
+            }
+        }
+
+        return parent::deleteAction();
     }
 }

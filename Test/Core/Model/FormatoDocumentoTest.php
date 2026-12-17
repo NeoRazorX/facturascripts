@@ -74,7 +74,7 @@ final class FormatoDocumentoTest extends TestCase
         $formato->nombre = '<script/>';
         $formato->titulo = '<b>Test</b>';
         $formato->texto = '<p>Test</p>';
-        $formato->tipodoc = 'FacturaCliente';
+        $formato->tipodoc = '<test>';
         $formato->idempresa = $company->idempresa;
         $this->assertTrue($formato->save());
 
@@ -82,6 +82,7 @@ final class FormatoDocumentoTest extends TestCase
         $this->assertEquals(Tools::noHtml('<script/>'), $formato->nombre);
         $this->assertEquals(Tools::noHtml('<b>Test</b>'), $formato->titulo);
         $this->assertEquals(Tools::noHtml('<p>Test</p>'), $formato->texto);
+        $this->assertEquals(Tools::noHtml('<test>'), $formato->tipodoc);
 
         // eliminamos
         $this->assertTrue($formato->delete());

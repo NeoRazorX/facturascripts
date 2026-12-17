@@ -219,7 +219,6 @@ class SalesLineHTML
             return '<div class="col-sm-2 col-lg-1 order-3">'
                 . '<div class="d-lg-none mt-2 small">' . Tools::trans('quantity') . '</div>'
                 . '<div class="input-group input-group-sm">'
-                . self::cantidadRestante($line, $model)
                 . '<input type="number" class="form-control text-lg-end border-0" value="' . $line->cantidad . '" disabled=""/>'
                 . '</div>'
                 . '</div>';
@@ -228,45 +227,29 @@ class SalesLineHTML
         return '<div class="col-sm-2 col-lg-1 order-3">'
             . '<div class="d-lg-none mt-2 small">' . Tools::trans('quantity') . '</div>'
             . '<div class="input-group input-group-sm">'
-            . self::cantidadRestante($line, $model)
             . '<input type="number" name="cantidad_' . $idlinea . '" value="' . $line->cantidad
             . '" class="form-control text-lg-end border-0 doc-line-qty" onkeyup="return ' . $jsFunc . '(\'recalculate-line\', \'0\', event);"/>'
-            . self::cantidadStock($line, $model)
+            . self::cantidadEstado($line, $model, self::cantidadStock($line, $model))
             . '</div>'
             . '</div>';
     }
 
-    private static function cantidadStock(SalesDocumentLine $line, SalesDocument $model): string
+    /**
+     * Devuelve el stock del producto de la línea en el almacén del documento, o null si
+     * no se debe mostrar: líneas sin referencia, facturas, documentos no editables y
+     * productos sin control de stock.
+     */
+    private static function cantidadStock(SalesDocumentLine $line, SalesDocument $model): ?Stock
     {
-        $html = '';
         if (empty($line->referencia) || $line->modelClassName() === 'LineaFacturaCliente' || false === $model->editable) {
-            return $html;
+            return null;
         }
 
-        $product = $line->getProducto();
-        if ($product->nostock) {
-            return $html;
+        if ($line->getProducto()->nostock) {
+            return null;
         }
 
-        // buscamos el stock de este producto en este almacén
-        $stock = self::$stocks[$line->referencia] ?? new Stock();
-        switch ($line->actualizastock) {
-            case -1:
-            case -2:
-                $html = $stock->disponible > 0 ?
-                    '<a href="' . $stock->url() . '" target="_Blank" class="btn btn-outline-success">' . $stock->disponible . '</a>' :
-                    '<a href="' . $stock->url() . '" target="_Blank" class="btn btn-outline-danger">' . $stock->disponible . '</a>';
-                break;
-
-            default:
-                $html = $line->cantidad <= $stock->cantidad ?
-                    '<a href="' . $stock->url() . '" target="_Blank" class="btn btn-outline-success">' . $stock->cantidad . '</a>' :
-                    '<a href="' . $stock->url() . '" target="_Blank" class="btn btn-outline-danger">' . $stock->cantidad . '</a>';
-                break;
-        }
-
-        return empty($html) ? $html :
-            '<div class="input-group-prepend" title="' . Tools::trans('stock') . '">' . $html . '</div>';
+        return self::$stocks[$line->referencia] ?? new Stock();
     }
 
     private static function coste(string $idlinea, SalesDocumentLine $line, SalesDocument $model, string $field): string

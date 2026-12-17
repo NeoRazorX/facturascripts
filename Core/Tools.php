@@ -740,8 +740,7 @@ class Tools
             return self::env('FS_SITE_URL', 'http://localhost');
         }
 
-        $url = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http';
-        $url .= '://' . $_SERVER['HTTP_HOST'] . $_SERVER['REQUEST_URI'];
+        $url = (new Request())->scheme() . '://' . $_SERVER['HTTP_HOST'] . $_SERVER['REQUEST_URI'];
         return substr($url, 0, strrpos($url, '/'));
     }
 

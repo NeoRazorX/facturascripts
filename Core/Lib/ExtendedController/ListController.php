@@ -425,43 +425,6 @@ abstract class ListController extends BaseController
     }
 
     /**
-     * Returns the where filter to apply to obtain the data created by the active user.
-     *
-     * @param ModelClass $model
-     *
-     * @return Where[]
-     */
-    protected function getOwnerFilter($model): array
-    {
-        // criterios de propiedad que el usuario puede cumplir en este modelo
-        $owner = [];
-
-        // si el modelo y el usuario tienen agente, filtramos por agente
-        if ($model->hasColumn('codagente') && false === empty($this->user->codagente)) {
-            $owner[] = Where::eq('codagente', $this->user->codagente);
-        }
-
-        // si el modelo tiene nick, añadimos el nick (con OR si ya filtramos por agente)
-        if ($model->hasColumn('nick')) {
-            $owner[] = empty($owner)
-                ? Where::eq('nick', $this->user->nick)
-                : Where::orEq('nick', $this->user->nick);
-        }
-
-        // si el modelo tiene criterio de propiedad pero el usuario no puede cumplir
-        // ninguno (tiene codagente pero el usuario no tiene agente, y no hay nick),
-        // no posee nada: filtro imposible para no devolver filas
-        if (empty($owner) && $model->hasColumn('codagente')) {
-            return [Where::isNull($model->primaryColumn())];
-        }
-
-        // agrupamos los criterios entre paréntesis para que el OR no se mezcle con
-        // los filtros (AND) que se añaden después:
-        // result: (`codagente` = 'agent' OR `nick` = 'username') AND [... user filters]
-        return empty($owner) ? [] : [Where::sub($owner)];
-    }
-
-    /**
      * @param string $viewName
      * @param BaseView $view
      */

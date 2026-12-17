@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2025-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -59,6 +59,35 @@ final class ResponseTest extends TestCase
 
         $this->assertTrue($cookies['test']['httponly']);
         $this->assertEquals('Lax', $cookies['test']['samesite']);
+    }
+
+    public function testCookieSecureAutodetect(): void
+    {
+        $originalServer = $_SERVER;
+        $cookiesProperty = (new ReflectionClass(Response::class))->getProperty('cookies');
+        $cookiesProperty->setAccessible(true);
+
+        try {
+            $response = new Response();
+
+            unset($_SERVER['HTTPS']);
+            $response->cookie('http', 'value');
+
+            $_SERVER['HTTPS'] = 'off';
+            $response->cookie('off', 'value');
+
+            $_SERVER['HTTPS'] = 'on';
+            $response->cookie('https', 'value');
+            $response->cookie('forced', 'value', 0, true, false);
+
+            $cookies = $cookiesProperty->getValue($response);
+            $this->assertFalse($cookies['http']['secure']);
+            $this->assertFalse($cookies['off']['secure']);
+            $this->assertTrue($cookies['https']['secure']);
+            $this->assertFalse($cookies['forced']['secure']);
+        } finally {
+            $_SERVER = $originalServer;
+        }
     }
 
     public function testPdfFileNameSanitization(): void

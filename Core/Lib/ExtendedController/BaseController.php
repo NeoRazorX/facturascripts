@@ -115,7 +115,7 @@ abstract class BaseController extends Controller
      */
     public function addButton(string $viewName, array $btnArray): BaseView
     {
-        if (!array_key_exists($viewName, $this->views)) {
+        if (false === $this->hasTab($viewName)) {
             throw new Exception('View not found: ' . $viewName);
         }
 
@@ -200,6 +200,17 @@ abstract class BaseController extends Controller
         return $this->tabModelValue($viewName, $fieldName);
     }
 
+    /**
+     * Indica si existe la pestaña indicada.
+     *
+     * @param string $viewName
+     * @return bool
+     */
+    public function hasTab(string $viewName): bool
+    {
+        return isset($this->views[$viewName]);
+    }
+
     public function mainTab(): BaseView
     {
         return $this->tab($this->mainTabName());
@@ -230,7 +241,7 @@ abstract class BaseController extends Controller
 
     public function listView(string $viewName): ListView
     {
-        if (isset($this->views[$viewName]) && $this->views[$viewName] instanceof ListView) {
+        if ($this->hasTab($viewName) && $this->views[$viewName] instanceof ListView) {
             return $this->views[$viewName];
         }
 
@@ -255,7 +266,7 @@ abstract class BaseController extends Controller
         $this->pipe('createViews');
 
         // si la pestaña activa no existe (p.ej. el usuario no tiene permiso para verla), usamos la primera
-        if (false === isset($this->views[$this->active])) {
+        if (false === $this->hasTab((string)$this->active)) {
             $this->active = (string)array_key_first($this->views);
         }
     }
@@ -285,7 +296,7 @@ abstract class BaseController extends Controller
 
     public function tab(string $viewName): BaseView
     {
-        if (isset($this->views[$viewName])) {
+        if ($this->hasTab($viewName)) {
             return $this->views[$viewName];
         }
 
@@ -303,7 +314,7 @@ abstract class BaseController extends Controller
         $data = $this->requestGet(['field', 'fieldcode', 'fieldfilter', 'fieldsign', 'fieldtitle', 'formname', 'source', 'strict', 'term']);
         if ($data['source'] == '') {
             // sin source necesitamos el nombre de la vista y el campo para localizar el widget
-            if (empty($data['formname']) || empty($data['field']) || false === isset($this->views[$data['formname']])) {
+            if (empty($data['formname']) || empty($data['field']) || false === $this->hasTab($data['formname'])) {
                 return [];
             }
             return $this->getAutocompleteValues($data['formname'], $data['field']);

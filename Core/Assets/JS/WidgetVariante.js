@@ -144,6 +144,9 @@ function widgetVarianteSearch(id, selected) {
 let widgetVarianteSearchTimeouts = {};
 
 function widgetVarianteSearchKp(id, event) {
+    // al cambiar el texto, la fila marcada ya no corresponde a la búsqueda
+    $("#list_" + id).find("tr.table-active").removeClass("table-active");
+
     // Limpiar el timeout anterior si existe
     if (widgetVarianteSearchTimeouts[id]) {
         clearTimeout(widgetVarianteSearchTimeouts[id]);
@@ -153,6 +156,38 @@ function widgetVarianteSearchKp(id, event) {
     widgetVarianteSearchTimeouts[id] = setTimeout(function() {
         widgetVarianteSearch(id);
     }, 400);
+}
+
+// En el buscador del modal: las flechas cambian la fila marcada e intro elige la marcada,
+// o busca si no hay ninguna marcada
+function widgetVarianteKeyDown(id, event) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const $rows = $("#list_" + id).find("tr.widget-variante-option");
+        let index = $rows.index($rows.filter(".table-active"));
+        index += event.key === 'ArrowDown' ? 1 : -1;
+        const $row = $rows.eq(Math.max(0, Math.min(index, $rows.length - 1)));
+        $rows.removeClass("table-active");
+        if ($row.length) {
+            $row.addClass("table-active");
+            $row[0].scrollIntoView({block: "nearest"});
+        }
+        return;
+    }
+
+    if (event.key !== 'Enter' || event.isComposing) {
+        return;
+    }
+
+    // el campo está dentro del formulario: intro no debe enviarlo
+    event.preventDefault();
+    const $active = $("#list_" + id).find("tr.widget-variante-option.table-active").first();
+    if ($active.length) {
+        $active[0].click();
+        return;
+    }
+
+    widgetVarianteSearch(id);
 }
 
 function widgetVarianteSelect(id, value) {

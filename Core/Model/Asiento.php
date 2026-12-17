@@ -24,6 +24,8 @@ use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Core\WorkQueue;
+use FacturaScripts\Dinamic\Model\AttachedFileRelation as DinAttachedFileRelation;
 use FacturaScripts\Dinamic\Model\Diario as DinDiario;
 use FacturaScripts\Dinamic\Model\Ejercicio as DinEjercicio;
 use FacturaScripts\Dinamic\Model\Partida as DinPartida;
@@ -44,6 +46,9 @@ class Asiento extends ModelClass
     const OPERATION_OPENING = 'A';
     const OPERATION_CLOSING = 'C';
     const OPERATION_REGULARIZATION = 'R';
+    /** Evento que recalcula los saldos de las partidas de una subcuenta desde una fecha. */
+    const RECALCULATE_EVENT = 'Model.Subcuenta.Recalculate';
+
     const RENUMBER_LIMIT = 1000;
 
     /** @var int Canal contable utilizado con fines estadísticos. */
@@ -115,11 +120,11 @@ class Asiento extends ModelClass
             return false;
         }
 
-        // force delete lines to update subaccounts
-        foreach ($this->getLines() as $line) {
-            $line->delete();
-        }
+        // onDeleteBefore() consulta los archivos adjuntos dentro de la transacción,
+        // donde no se pueden crear tablas: nos aseguramos de que ya exista
+        new DinAttachedFileRelation();
 
+        // las partidas y las relaciones con archivos adjuntos se eliminan en onDeleteBefore()
         if (false === parent::delete()) {
             return false;
         }
@@ -266,12 +271,22 @@ class Asiento extends ModelClass
 
         $offset = 0;
         $number = 1;
+        $firstChange = null;
         $sql = 'SELECT idasiento,numero,fecha FROM ' . static::tableName()
             . ' WHERE codejercicio = ' . self::db()->var2str($exercise->codejercicio)
             . " ORDER BY fecha ASC, CASE WHEN operacion = 'A' THEN 1 ELSE 2 END ASC, idasiento ASC";
 
         $rows = self::db()->selectLimit($sql, self::RENUMBER_LIMIT, $offset);
         while (!empty($rows)) {
+            // anotamos la fecha del primer asiento que cambia de número. Están ordenados por fecha
+            $expected = $number;
+            foreach ($rows as $row) {
+                if (null === $firstChange && (int)$row['numero'] !== $expected) {
+                    $firstChange = Tools::date($row['fecha']);
+                }
+                ++$expected;
+            }
+
             if (false === $this->renumberAccEntries($rows, $number)) {
                 Tools::log()->warning('renumber-accounting-error', ['%exerciseCode%' => $codejercicio]);
                 return false;
@@ -280,6 +295,17 @@ class Asiento extends ModelClass
             $offset += self::RENUMBER_LIMIT;
             $rows = self::db()->selectLimit($sql, self::RENUMBER_LIMIT, $offset);
         }
+
+        // el saldo de las partidas depende del número de asiento: lo recalculamos en las subcuentas
+        // con partidas desde la fecha del primer asiento que ha cambiado de número
+        if (null !== $firstChange) {
+            $sqlSub = 'SELECT DISTINCT p.idsubcuenta FROM ' . DinPartida::tableName() . ' p'
+                . ' INNER JOIN ' . static::tableName() . ' a ON p.idasiento = a.idasiento'
+                . ' WHERE a.codejercicio = ' . self::db()->var2str($exercise->codejercicio)
+                . ' AND a.fecha >= ' . self::db()->var2str($firstChange);
+            $this->sendRecalculateEvents(array_column(self::db()->select($sqlSub), 'idsubcuenta'), $firstChange);
+        }
+
         return true;
     }
 
@@ -366,6 +392,47 @@ class Asiento extends ModelClass
         return parent::onChange($field);
     }
 
+    protected function onDeleteBefore(): bool
+    {
+        // forzamos la eliminación de las partidas para actualizar las subcuentas. Lo hacemos aquí,
+        // y no en delete(), para que se ejecuten antes las extensiones deleteBefore
+        foreach ($this->getLines() as $line) {
+            $line->delete();
+        }
+
+        // eliminamos las relaciones con archivos adjuntos para que no queden huérfanas.
+        // Los archivos se conservan en la biblioteca
+        $where = [
+            Where::eq('model', $this->modelClassName()),
+            Where::eq('modelid|modelcode', $this->id())
+        ];
+        foreach (DinAttachedFileRelation::all($where, [], 0, 0) as $relation) {
+            if (false === $relation->delete()) {
+                return false;
+            }
+        }
+
+        return parent::onDeleteBefore();
+    }
+
+    protected function onUpdate(): void
+    {
+        // el saldo de las partidas depende de la fecha y el número del asiento: si cambian,
+        // lo recalculamos en sus subcuentas desde la fecha más antigua de las dos
+        if ($this->isDirty('fecha') || $this->isDirty('numero')) {
+            $oldDate = $this->getOriginal('fecha');
+            $date = $oldDate && strtotime($oldDate) < strtotime($this->fecha) ? Tools::date($oldDate) : $this->fecha;
+
+            $ids = [];
+            foreach ($this->getLines() as $line) {
+                $ids[$line->idsubcuenta] = $line->idsubcuenta;
+            }
+            $this->sendRecalculateEvents($ids, $date);
+        }
+
+        parent::onUpdate();
+    }
+
     /**
      * Update accounting entry numbers.
      *
@@ -393,5 +460,23 @@ class Asiento extends ModelClass
         $this->numero = $this->newCode('numero');
 
         return parent::saveInsert();
+    }
+
+    /**
+     * Envía a la cola de trabajos el recálculo de los saldos de las partidas de las subcuentas indicadas,
+     * desde la fecha indicada.
+     */
+    protected function sendRecalculateEvents(array $idsubcuentas, string $date): void
+    {
+        foreach ($idsubcuentas as $idsubcuenta) {
+            if (empty($idsubcuenta)) {
+                continue;
+            }
+
+            WorkQueue::send(self::RECALCULATE_EVENT, (string)$idsubcuenta, [
+                'fecha' => $date,
+                'idsubcuenta' => (int)$idsubcuenta
+            ]);
+        }
     }
 }

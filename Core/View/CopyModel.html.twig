@@ -251,6 +251,7 @@
 {% block javascripts %}
     {{ parent() }}
     <script src="{{ asset('node_modules/jquery-ui-dist/jquery-ui.min.js') }}"></script>
+    <script src="{{ asset('Dinamic/Assets/JS/WidgetAutocomplete.js') }}"></script>
     <script>
         function businessDocViewAutocompleteGetData(formId, formData, term) {
             let rawForm = $("form[id=" + formId + "]").serializeArray();
@@ -356,15 +357,7 @@
                             data: businessDocViewAutocompleteGetData(formName, data, request.term),
                             dataType: "json",
                             success: function (results) {
-                                let values = [];
-                                results.forEach(function (element) {
-                                    if (element.key === null || element.key === element.value) {
-                                        values.push(element);
-                                    } else {
-                                        values.push({key: element.key, value: element.key + " | " + element.value});
-                                    }
-                                });
-                                response(values);
+                                response(results);
                             },
                             error: function (msg) {
                                 alert(msg.status + " " + msg.responseText);
@@ -372,21 +365,22 @@
                         });
                     },
                     select: function (event, ui) {
-                        if (ui.item.key !== null) {
-                            $("#" + data.field + "Autocomplete").val(ui.item.key);
-                            let value = ui.item.value.split(" | ");
-                            if (value.length > 1) {
-                                ui.item.value = value[1];
-                            } else {
-                                ui.item.value = value[0];
-                            }
+                        if (ui.item.key === null) {
+                            // el aviso de que no hay resultados no es un valor seleccionable
+                            return false;
                         }
+                        $("#" + data.field + "Autocomplete").val(ui.item.key);
+                    },
+                    focus: function (event, ui) {
+                        return ui.item.key !== null;
                     },
                     open: function (event, ui) {
                         $(this).autocomplete('widget').css('z-index', 1500);
                         return false;
                     }
-                });
+                }).autocomplete("instance")._renderItem = function (ul, item) {
+                    return widgetAutocompleteRenderItem(ul, item, this.term);
+                };
             });
         });
     </script>

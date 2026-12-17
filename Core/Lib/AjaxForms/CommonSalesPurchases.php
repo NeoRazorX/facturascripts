@@ -48,8 +48,9 @@ trait CommonSalesPurchases
     {
         $user = Session::user();
 
-        // si el usuario no existe, devolvemos false
-        if (false === $user->exists()) {
+        // si no hay usuario en la sesión, devolvemos false. El de la sesión ya se cargó de la base de datos
+        // al autenticar: no lo comprobamos otra vez, porque esto se ejecuta en cada línea del documento
+        if (empty($user->nick)) {
             return false;
         }
 
@@ -623,7 +624,7 @@ trait CommonSalesPurchases
         }
 
         // en rojo solo si además está vencida; si todavía está en plazo, en neutro
-        $overdue = property_exists($model, 'vencida') && $model->vencida;
+        $overdue = $model->hasColumn('vencida') && $model->vencida;
         $btnClass = $overdue ? 'btn-outline-danger' : 'btn-outline-secondary';
         $btnIcon = $overdue ? 'fa-calendar-xmark' : 'fa-money-bill-wave';
         $btnLabel = $overdue ? Tools::trans('overdue') : Tools::trans('unpaid');

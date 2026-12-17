@@ -53,16 +53,59 @@ trait CommonLineHTML
     /** @var array */
     private static $stocks = [];
 
-    private static function cantidadRestante(BusinessDocumentLine $line, TransformerDocument $model): string
+    /**
+     * Botón junto a la cantidad que resume el estado de la línea (falta stock, queda cantidad
+     * por servir o hay stock suficiente) y que, al pulsarlo, despliega el detalle.
+     */
+    private static function cantidadEstado(BusinessDocumentLine $line, TransformerDocument $model, ?Stock $stock = null): string
     {
-        if ($line->servido <= 0 || false === $model->editable) {
+        $served = $line->servido > 0 && $model->editable;
+        if (false === $served && null === $stock) {
             return '';
         }
 
-        $restante = $line->cantidad - $line->servido;
-        return '<div class="input-group-prepend" title="' . Tools::trans('quantity-remaining') . '">'
-            . '<a href="DocumentStitcher?model=' . $model->modelClassName() . '&codes=' . $model->id()
-            . '" class="btn btn-outline-secondary" type="button">' . $restante . '</a>'
+        $items = '';
+        if ($served) {
+            $items .= '<div class="px-3 py-2">'
+                . self::cantidadEstadoFila(Tools::trans('quantity-served'), $line->servido)
+                . self::cantidadEstadoFila(Tools::trans('quantity-remaining'), $line->cantidad - $line->servido, 'fw-bold')
+                . '</div>'
+                . '<a class="dropdown-item border-top py-2" href="DocumentStitcher?model=' . $model->modelClassName()
+                . '&codes=' . $model->id() . '"><i class="fa-solid fa-truck fa-fw me-1"></i>' . Tools::trans('group-or-split') . '</a>';
+        }
+
+        $stockOk = true;
+        if (null !== $stock) {
+            $stockOk = self::stockSuficiente($line, $stock);
+            $items .= '<h6 class="dropdown-header' . ($served ? ' border-top' : '') . '">' . Tools::trans('stock') . '</h6>'
+                . '<div class="px-3 pb-2">'
+                . self::cantidadEstadoFila(Tools::trans('physical-stock'), $stock->cantidad)
+                . self::cantidadEstadoFila(Tools::trans('reserved'), $stock->reservada)
+                . ($stock->pterecibir > 0 ? self::cantidadEstadoFila(Tools::trans('pending-reception'), $stock->pterecibir) : '')
+                . self::cantidadEstadoFila(Tools::trans('available'), $stock->disponible, $stockOk ? 'fw-bold' : 'fw-bold text-danger')
+                . '</div>'
+                . '<a class="dropdown-item border-top py-2" href="' . $stock->url() . '" target="_blank">'
+                . '<i class="fa-solid fa-cube fa-fw me-1"></i>' . Tools::noHtml($line->referencia) . '</a>';
+        }
+
+        if (false === $stockOk) {
+            [$css, $icon, $title] = ['btn-outline-danger', 'fa-solid fa-triangle-exclamation', Tools::trans('stock')];
+        } elseif ($served) {
+            [$css, $icon, $title] = ['btn-outline-primary', 'fa-solid fa-truck', Tools::trans('quantity-remaining')];
+        } else {
+            [$css, $icon, $title] = ['btn-outline-success', 'fa-solid fa-check', Tools::trans('stock')];
+        }
+
+        return '<button type="button" class="btn ' . $css . ' rounded-end doc-line-status" data-bs-toggle="dropdown"'
+            . ' aria-expanded="false" title="' . $title . '" aria-label="' . $title . '">'
+            . '<i class="' . $icon . ' fa-fw"></i></button>'
+            . '<div class="dropdown-menu dropdown-menu-end shadow-sm p-0 small" style="min-width: 15rem;">' . $items . '</div>';
+    }
+
+    private static function cantidadEstadoFila(string $label, float $value, string $css = ''): string
+    {
+        return '<div class="d-flex justify-content-between gap-3 ' . $css . '">'
+            . '<span>' . $label . '</span><span>' . $value . '</span>'
             . '</div>';
     }
 
@@ -323,6 +366,17 @@ trait CommonLineHTML
         return '<div class="col-auto order-9"><button type="button" data-bs-toggle="modal" data-bs-target="#lineModal-'
             . $idlinea . '" class="btn btn-sm btn-outline-secondary" title="'
             . Tools::trans('more') . '"><i class="fa-solid fa-ellipsis-h"></i></button></div>';
+    }
+
+    /**
+     * Indica si hay stock suficiente para la línea: si la línea resta o reserva stock, ya está
+     * descontada del disponible; si no, se compara la cantidad con el stock físico.
+     */
+    private static function stockSuficiente(BusinessDocumentLine $line, Stock $stock): bool
+    {
+        return in_array((int)$line->actualizastock, [-1, -2], true) ?
+            $stock->disponible > 0 :
+            $line->cantidad <= $stock->cantidad;
     }
 
     private static function subtotalValue(BusinessDocumentLine $line, TransformerDocument $model): float

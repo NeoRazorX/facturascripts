@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Test\Core\Model;
 
+use Closure;
 use FacturaScripts\Core\DataSrc\Empresas;
 use FacturaScripts\Core\DataSrc\Retenciones;
 use FacturaScripts\Core\Lib\Calculator;
@@ -27,8 +28,11 @@ use FacturaScripts\Core\Lib\ProductType;
 use FacturaScripts\Core\Lib\RefundReason;
 use FacturaScripts\Core\Lib\RegimenIVA;
 use FacturaScripts\Core\Lib\Vies;
+use FacturaScripts\Core\Model\AttachedFile;
+use FacturaScripts\Core\Model\AttachedFileRelation;
 use FacturaScripts\Core\Model\Ejercicio;
 use FacturaScripts\Core\Model\FacturaCliente;
+use FacturaScripts\Core\Model\ReciboCliente;
 use FacturaScripts\Core\Model\Retencion;
 use FacturaScripts\Core\Model\Stock;
 use FacturaScripts\Core\Model\Subcuenta;
@@ -44,6 +48,9 @@ final class FacturaClienteTest extends TestCase
     use DefaultSettingsTrait;
     use LogErrorsTrait;
     use RandomDataTrait;
+
+    /** @var int|null */
+    public static $blockedId;
 
     const INVOICE_NOTES = 'Test, 2, 3.';
     const INVOICE_REF = 'J567-987';
@@ -298,6 +305,71 @@ final class FacturaClienteTest extends TestCase
         // eliminamos
         $this->assertTrue($invoice->delete(), 'cant-delete-invoice');
         $this->assertFalse($updEntry->exists(), 'deleted-accounting-entry-still-found');
+        $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($customer->delete(), 'cant-delete-customer');
+    }
+
+    public function testUpdatedAccountingEntryKeepsAttachedFiles(): void
+    {
+        // creamos el cliente
+        $customer = $this->getRandomCustomer();
+        $this->assertTrue($customer->save(), 'cant-create-customer');
+
+        // creamos la factura
+        $invoice = new FacturaCliente();
+        $invoice->setSubject($customer);
+        $this->assertTrue($invoice->save(), 'cant-create-invoice');
+
+        // añadimos una línea
+        $firstLine = $invoice->getNewLine();
+        $firstLine->cantidad = 1;
+        $firstLine->pvpunitario = self::PRODUCT1_PRICE;
+        $this->assertTrue($firstLine->save(), 'cant-save-first-line');
+
+        // recalculamos
+        $lines = $invoice->getLines();
+        $this->assertTrue(Calculator::calculate($invoice, $lines, true), 'cant-update-invoice');
+        $entry = $invoice->getAccountingEntry();
+        $this->assertTrue($entry->exists(), 'accounting-entry-not-found');
+
+        // adjuntamos un archivo al asiento
+        $name = 'asiento_' . $entry->idasiento . '_invoice.jpeg';
+        $source = FS_FOLDER . '/Test/__files/xss_img_src_onerror_alert(123).jpeg';
+        $this->assertTrue(copy($source, FS_FOLDER . '/MyFiles/' . $name), 'file-not-copied');
+
+        $file = new AttachedFile();
+        $file->path = $name;
+        $this->assertTrue($file->save(), 'file-cant-save');
+
+        $relation = new AttachedFileRelation();
+        $relation->idfile = $file->idfile;
+        $relation->model = $entry->modelClassName();
+        $relation->modelid = $entry->id();
+        $relation->modelcode = (string)$entry->id();
+        $relation->observations = 'Test';
+        $this->assertTrue($relation->save(), 'relation-cant-save');
+
+        // aplicamos un descuento para modificar el total de la factura, lo que regenera el asiento
+        $invoice->dtopor1 = 50;
+        Calculator::calculate($invoice, $lines, false);
+        $this->assertTrue($invoice->save(), 'cant-update-invoice-discount');
+        $newEntry = $invoice->getAccountingEntry();
+        $this->assertTrue($newEntry->exists(), 'updated-accounting-entry-not-found');
+        $this->assertNotEquals($entry->idasiento, $newEntry->idasiento, 'accounting-entry-not-regenerated');
+
+        // el archivo ya no está relacionado con el asiento anterior, sino con el nuevo
+        $whereModel = Where::eq('model', $entry->modelClassName());
+        $this->assertEquals(0, AttachedFileRelation::count([$whereModel, Where::eq('modelid', $entry->idasiento)]));
+        $newRelations = AttachedFileRelation::all([$whereModel, Where::eq('modelid', $newEntry->idasiento)]);
+        $this->assertCount(1, $newRelations, 'attached-file-not-moved');
+        $this->assertEquals($file->idfile, $newRelations[0]->idfile, 'bad-attached-file');
+        $this->assertEquals('Test', $newRelations[0]->observations, 'bad-observations');
+        $this->assertEquals((string)$newEntry->idasiento, $newRelations[0]->modelcode, 'bad-modelcode');
+
+        // eliminamos
+        $this->assertTrue($invoice->delete(), 'cant-delete-invoice');
+        $this->assertFalse($newRelations[0]->exists(), 'relation-not-deleted');
+        $this->assertTrue($file->delete(), 'file-cant-delete');
         $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
         $this->assertTrue($customer->delete(), 'cant-delete-customer');
     }
@@ -1138,6 +1210,20 @@ final class FacturaClienteTest extends TestCase
         $this->assertTrue($subject->delete(), 'can-not-delete-subject');
     }
 
+    public function testPaidWithNullValue(): void
+    {
+        // una factura con la columna pagada a NULL (facturas antiguas o importadas) no debe lanzar TypeError
+        $invoice = new FacturaCliente();
+        $invoice->pagada = null;
+        $this->assertFalse($invoice->paid(), 'paid-null-is-not-false');
+
+        // los valores normales se comportan igual
+        $invoice->pagada = false;
+        $this->assertFalse($invoice->paid(), 'paid-false-is-not-false');
+        $invoice->pagada = true;
+        $this->assertTrue($invoice->paid(), 'paid-true-is-not-true');
+    }
+
     private function createRetention(string $letter, float $percentage, string $codsubcuenta): Retencion
     {
         $retention = new Retencion();
@@ -1159,6 +1245,101 @@ final class FacturaClienteTest extends TestCase
         }
 
         $this->assertTrue($retention->delete(), 'cant-delete-retention');
+    }
+
+    public function testDeleteBeforeExtensionKeepsReceiptsAndEntry(): void
+    {
+        // creamos una factura y marcamos su recibo como pagado
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+        $receipts[0]->pagado = true;
+        $this->assertTrue($receipts[0]->save(), 'can-not-set-paid-receipt');
+        $this->assertCount(1, $receipts[0]->getPayments(), 'should-have-one-payment');
+        $this->assertTrue($invoice->reload(), 'can-not-reload-invoice');
+        $hasEntry = $invoice->getAccountingEntry()->exists();
+        $numLines = count($invoice->getLines());
+
+        // añadimos una extensión que impide eliminar esta factura, como hacen algunos plugins
+        self::$blockedId = $invoice->idfactura;
+        FacturaCliente::addExtension(new class {
+            public function deleteBefore(): Closure
+            {
+                return function () {
+                    if ($this instanceof FacturaCliente && $this->idfactura === FacturaClienteTest::$blockedId) {
+                        return false;
+                    }
+                };
+            }
+        });
+
+        // la factura no se puede eliminar y conserva sus líneas, recibos, pagos y asiento
+        $this->assertFalse($invoice->delete(), 'invoice-should-not-be-deleted');
+        $this->assertTrue($invoice->exists(), 'invoice-should-exist');
+        $this->assertCount($numLines, $invoice->getLines(), 'lines-should-not-be-deleted');
+        $this->assertCount(1, $invoice->getReceipts(), 'receipt-should-not-be-deleted');
+        $this->assertCount(1, $receipts[0]->getPayments(), 'payment-should-not-be-deleted');
+        $this->assertSame($hasEntry, $invoice->getAccountingEntry()->exists(), 'entry-should-not-be-deleted');
+
+        // retiramos el bloqueo
+        self::$blockedId = null;
+
+        // eliminamos
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    public function testDeleteKeepsReceiptsWhenOneCantBeDeleted(): void
+    {
+        // creamos una factura con dos recibos
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+        $resto = $receipts[0]->importe - 1;
+        $receipts[0]->importe = 1;
+        $this->assertTrue($receipts[0]->save(), 'can-not-update-receipt');
+
+        $newReceipt = new ReciboCliente();
+        $newReceipt->codcliente = $invoice->codcliente;
+        $newReceipt->coddivisa = $invoice->coddivisa;
+        $newReceipt->idempresa = $invoice->idempresa;
+        $newReceipt->idfactura = $invoice->idfactura;
+        $newReceipt->importe = $resto;
+        $newReceipt->setPaymentMethod($invoice->codpago);
+        $this->assertTrue($newReceipt->save(), 'can-not-create-receipt');
+
+        // añadimos una extensión que impide eliminar el último recibo
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(2, $receipts, 'bad-invoice-receipts-count');
+        self::$blockedId = $receipts[1]->idrecibo;
+        ReciboCliente::addExtension(new class {
+            public function deleteBefore(): Closure
+            {
+                return function () {
+                    if ($this instanceof ReciboCliente && $this->idrecibo === FacturaClienteTest::$blockedId) {
+                        return false;
+                    }
+                };
+            }
+        });
+
+        // la factura no se puede eliminar y conserva los dos recibos
+        $this->assertFalse($invoice->delete(), 'invoice-should-not-be-deleted');
+        $this->assertTrue($invoice->exists(), 'invoice-should-exist');
+        $this->assertCount(2, $invoice->getReceipts(), 'receipts-should-not-be-deleted');
+
+        // retiramos el bloqueo
+        self::$blockedId = null;
+
+        // eliminamos
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
     }
 
     protected function tearDown(): void
