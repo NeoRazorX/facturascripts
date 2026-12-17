@@ -217,6 +217,13 @@ abstract class Controller implements ControllerInterface
         Session::set('user', $user);
         $this->user = $user;
 
+        // Añadimos el usuario a la semilla de generación del token, igual que Base\Controller:
+        // el cierre de sesión valida el token del menú con el nick
+        if (null === $this->multiRequestProtection) {
+            $this->multiRequestProtection = new MultiRequestProtection();
+        }
+        $this->multiRequestProtection->addSeed($user->nick);
+
         return true;
     }
 
