@@ -44,7 +44,8 @@ function widgetSelectGetData(input, parent) {
             input.change();
         },
         error: function (msg) {
-            alert(msg.status + " " + msg.responseText);
+            console.error('WidgetDatalist AJAX error:', msg.status, msg.responseText);
+            setAjaxErrorToast(msg);
         }
     });
 }

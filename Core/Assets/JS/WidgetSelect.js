@@ -150,7 +150,7 @@ function widgetSelectGetData(select, parent) {
             console.log('textStatus:', textStatus);
             console.log('errorThrown:', errorThrown);
             console.log('responseText:', msg.responseText);
-            alert(msg.status + " " + msg.responseText);
+            setAjaxErrorToast(msg);
         }
     });
 }
