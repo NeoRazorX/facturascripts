@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -31,8 +31,22 @@ use SimpleXMLElement;
  */
 class VisualItemLoadEngine
 {
+    /**
+     * Atributos de columna que el usuario puede personalizar
+     *
+     * @var array
+     */
+    private static array $customizableColumnKeys = ['display', 'level', 'numcolumns', 'order', 'title'];
+
+    /**
+     * Atributos del widget que el usuario puede personalizar
+     *
+     * @var array
+     */
+    private static array $customizableWidgetKeys = ['decimal', 'readonly'];
+
     /** @var string */
-    private static $namespace = '\\FacturaScripts\\Dinamic\\Lib\\Widget\\';
+    private static string $namespace = '\\FacturaScripts\\Dinamic\\Lib\\Widget\\';
 
     public static function getNamespace(): string
     {
@@ -56,18 +70,8 @@ class VisualItemLoadEngine
     {
         $model->name = htmlspecialchars($name);
 
-        $fileName = FS_FOLDER . '/Dinamic/XMLView/' . $model->name . '.xml';
-        if (FS_DEBUG && !file_exists($fileName)) {
-            $fileName = FS_FOLDER . '/Core/XMLView/' . $model->name . '.xml';
-        }
-
-        if (!file_exists($fileName)) {
-            Tools::log()->error('error-processing-xmlview', ['%fileName%' => 'XMLView\\' . $model->name . '.xml']);
-            return false;
-        }
-
-        $xml = simplexml_load_string(file_get_contents($fileName));
-        if ($xml === false) {
+        $xml = static::loadXMLView($model->name);
+        if (null === $xml) {
             Tools::log()->error('error-processing-xmlview', ['%fileName%' => 'XMLView\\' . $model->name . '.xml']);
             return false;
         }
@@ -126,6 +130,107 @@ class VisualItemLoadEngine
     }
 
     /**
+     * Carga un XMLView: el de Dinamic/XMLView o, con FS_DEBUG, el de Core/XMLView.
+     * Devuelve null si no existe o no se puede procesar.
+     *
+     * @param string $name
+     *
+     * @return SimpleXMLElement|null
+     */
+    public static function loadXMLView(string $name): ?SimpleXMLElement
+    {
+        $fileName = FS_FOLDER . '/Dinamic/XMLView/' . $name . '.xml';
+        if (FS_DEBUG && !file_exists($fileName)) {
+            $fileName = FS_FOLDER . '/Core/XMLView/' . $name . '.xml';
+        }
+
+        if (!file_exists($fileName)) {
+            return null;
+        }
+
+        $xml = simplexml_load_string(file_get_contents($fileName));
+        return $xml === false ? null : $xml;
+    }
+
+    /**
+     * Sobrescribe los atributos personalizados por el usuario.
+     * Las columnas que ya no existen en el XML se ignoran (no se añaden).
+     *
+     * @param PageOption $base   Estructura cargada desde el XML (se modifica).
+     * @param PageOption $custom Personalización guardada en base de datos.
+     */
+    public static function mergeCustomization(PageOption $base, PageOption $custom): void
+    {
+        $overrides = [];
+        foreach ($custom->columns as $group) {
+            if (($group['tag'] ?? '') === 'column') {
+                $overrides[$group['name']] = $group;
+                continue;
+            }
+            foreach ($group['children'] ?? [] as $col) {
+                if (($col['tag'] ?? '') === 'column' && isset($col['name'])) {
+                    $overrides[$col['name']] = $col;
+                }
+            }
+        }
+
+        if (empty($overrides)) {
+            return;
+        }
+
+        // aplicamos los overrides recorriendo la estructura del XML.
+        // ojo: el foreach por referencia debe iterar sobre una variable real, no
+        // sobre una expresión temporal (p.ej. "$group['children'] ?? []"), o las
+        // modificaciones se pierden y no afectarían a las columnas dentro de grupos
+        foreach ($base->columns as &$group) {
+            if (($group['tag'] ?? '') === 'column') {
+                static::applyColumnOverride($group, $overrides);
+                continue;
+            }
+            if (false === isset($group['children'])) {
+                continue;
+            }
+            foreach ($group['children'] as &$col) {
+                if (($col['tag'] ?? '') === 'column') {
+                    static::applyColumnOverride($col, $overrides);
+                }
+            }
+            unset($col);
+        }
+        unset($group);
+    }
+
+    /**
+     * Aplica sobre una columna del XML los atributos personalizados guardados
+     *
+     * @param array $column    Columna de la estructura del XML (se modifica).
+     * @param array $overrides Mapa nombre de columna -> definición guardada.
+     */
+    private static function applyColumnOverride(array &$column, array $overrides): void
+    {
+        $name = $column['name'] ?? null;
+        if (null === $name || false === isset($overrides[$name])) {
+            return;
+        }
+
+        $saved = $overrides[$name];
+        foreach (self::$customizableColumnKeys as $key) {
+            if (isset($saved[$key]) && is_scalar($saved[$key])) {
+                $column[$key] = self::safeOverride($saved[$key]);
+            }
+        }
+
+        if (false === isset($column['children'][0])) {
+            return;
+        }
+        foreach (self::$customizableWidgetKeys as $key) {
+            if (isset($saved['children'][0][$key]) && is_scalar($saved['children'][0][$key])) {
+                $column['children'][0][$key] = self::safeOverride($saved['children'][0][$key]);
+            }
+        }
+    }
+
+    /**
      * Load the column structure from the JSON
      *
      * @param array $columns
@@ -154,6 +259,19 @@ class VisualItemLoadEngine
             $groupItem = new $groupClass($newGroupArray);
             $target[$groupItem->name] = $groupItem;
         }
+    }
+
+    /**
+     * Limpia un valor personalizado antes de aplicarlo a la vista. La personalización se pinta
+     * tal cual (títulos de columna, clases css), y puede venir de registros guardados sin limpiar.
+     *
+     * @param bool|float|int|string $value
+     *
+     * @return bool|float|int|string
+     */
+    private static function safeOverride($value)
+    {
+        return is_string($value) ? Tools::noHtml($value) : $value;
     }
 
     /**

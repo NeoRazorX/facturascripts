@@ -29,6 +29,9 @@ use FacturaScripts\Dinamic\Model\PedidoProveedor;
 use FacturaScripts\Dinamic\Model\PresupuestoProveedor;
 use FacturaScripts\Dinamic\Model\ProductoProveedor;
 
+/**
+ * Actualiza los precios y descuentos de los productos de proveedor a partir de los documentos de compra.
+ */
 class PurchaseDocumentWorker extends WorkerClass
 {
     public function run(WorkEvent $event): bool
@@ -57,7 +60,7 @@ class PurchaseDocumentWorker extends WorkerClass
                 empty($line->referencia) ||
                 $line->cantidad <= 0 ||
                 $line->pvpunitario <= 0 ||
-                false === Tools::settings('default', 'updatesupplierprices')
+                false === (bool)Tools::settings('default', 'updatesupplierprices', true)
             ) {
                 continue;
             }

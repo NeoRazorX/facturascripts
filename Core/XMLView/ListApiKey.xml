@@ -36,7 +36,7 @@
         <column name="full-access" display="center" order="140">
             <widget type="checkbox" fieldname="fullaccess"/>
         </column>
-        <column name="user" order="150">
+        <column name="created-by" order="150">
             <widget type="select" fieldname="nick" required="true">
                 <values source="users" fieldcode="nick" fieldtitle="nick"/>
             </widget>
@@ -49,6 +49,9 @@
         </column>
         <column name="last-ip" display="none" order="180">
             <widget type="text" fieldname="lastip"/>
+        </column>
+        <column name="user-agent" display="none" order="190">
+            <widget type="text" fieldname="lastuseragent"/>
         </column>
     </columns>
     <rows>

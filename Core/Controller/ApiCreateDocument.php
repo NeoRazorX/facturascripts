@@ -42,6 +42,35 @@ class ApiCreateDocument extends ApiController
     /** @var string */
     protected $sales_model;
 
+    /**
+     * Este recurso solo crea documentos: si la petición trae la clave primaria de un
+     * documento existente, save() lo actualizaría saltándose sus bloqueos.
+     *
+     * @param BusinessDocument $doc
+     *
+     * @return bool
+     */
+    protected function checkNewDocument($doc): bool
+    {
+        $code = $this->request->input($doc->primaryColumn());
+        if (empty($code)) {
+            return true;
+        }
+
+        $existing = new $doc();
+        if (false === $existing->load($code)) {
+            return true;
+        }
+
+        $this->response
+            ->setHttpCode(Response::HTTP_CONFLICT)
+            ->json([
+                'status' => 'error',
+                'message' => Tools::trans('duplicate-record'),
+            ]);
+        return false;
+    }
+
     protected function createPurchase(): void
     {
         // cargamos el proveedor
@@ -69,6 +98,9 @@ class ApiCreateDocument extends ApiController
         // creamos el documento
         $class = '\\FacturaScripts\\Dinamic\\Model\\' . $this->purchases_model;
         $doc = new $class();
+        if (false === $this->checkNewDocument($doc)) {
+            return;
+        }
 
         // asignamos el sujeto
         if (false === $doc->setSubject($proveedor)) {
@@ -93,15 +125,17 @@ class ApiCreateDocument extends ApiController
             return;
         }
 
-        // asignamos la fecha
+        // asignamos la fecha y la hora; sin fecha, la hora se asigna sola
         $fecha = $this->request->input('fecha');
-        $hora = $this->request->input('hora', $doc->hora);
-        if ($fecha && false === $doc->setDate($fecha, $hora)) {
+        $hora = $this->request->input('hora') ?: $doc->hora;
+        if (empty($fecha)) {
+            $doc->hora = $hora;
+        } elseif (false === $doc->setDate($fecha, $hora)) {
             $this->response
                 ->setHttpCode(Response::HTTP_BAD_REQUEST)
                 ->json([
                     'status' => 'error',
-                    'message' => Tools::trans('invalid-date'),
+                    'message' => Tools::trans('invalid-date', ['%date%' => $fecha]),
                 ]);
             return;
         }
@@ -112,8 +146,11 @@ class ApiCreateDocument extends ApiController
             $doc->setCurrency($coddivisa);
         }
 
-        // asignamos el resto de campos del modelo
+        // asignamos el resto de campos del modelo (fecha y hora ya están asignadas)
         foreach ($doc->getModelFields() as $key => $field) {
+            if (in_array($key, ['fecha', 'hora'], true)) {
+                continue;
+            }
             if ($this->request->request->has($key)) {
                 $doc->{$key} = $this->request->input($key);
             }
@@ -181,6 +218,9 @@ class ApiCreateDocument extends ApiController
         // creamos el documento
         $class = '\\FacturaScripts\\Dinamic\\Model\\' . $this->sales_model;
         $doc = new $class();
+        if (false === $this->checkNewDocument($doc)) {
+            return;
+        }
 
         // asignamos el sujeto
         if (false === $doc->setSubject($cliente)) {
@@ -205,15 +245,17 @@ class ApiCreateDocument extends ApiController
             return;
         }
 
-        // asignamos la fecha
+        // asignamos la fecha y la hora; sin fecha, la hora se asigna sola
         $fecha = $this->request->input('fecha');
-        $hora = $this->request->input('hora', $doc->hora);
-        if ($fecha && false === $doc->setDate($fecha, $hora)) {
+        $hora = $this->request->input('hora') ?: $doc->hora;
+        if (empty($fecha)) {
+            $doc->hora = $hora;
+        } elseif (false === $doc->setDate($fecha, $hora)) {
             $this->response
                 ->setHttpCode(Response::HTTP_BAD_REQUEST)
                 ->json([
                     'status' => 'error',
-                    'message' => Tools::trans('invalid-date'),
+                    'message' => Tools::trans('invalid-date', ['%date%' => $fecha]),
                 ]);
             return;
         }
@@ -224,8 +266,11 @@ class ApiCreateDocument extends ApiController
             $doc->setCurrency($coddivisa);
         }
 
-        // asignamos el resto de campos del modelo
+        // asignamos el resto de campos del modelo (fecha y hora ya están asignadas)
         foreach ($doc->getModelFields() as $key => $field) {
+            if (in_array($key, ['fecha', 'hora'], true)) {
+                continue;
+            }
             if ($this->request->request->has($key)) {
                 $doc->{$key} = $this->request->input($key);
             }
@@ -360,9 +405,8 @@ class ApiCreateDocument extends ApiController
             return false;
         }
 
-        $lineData = $this->request->input('lineas');
-        $lineas = json_decode($lineData, true);
-        if (!is_array($lineas)) {
+        $lineas = $this->decodeLines($this->request->input('lineas'));
+        if (null === $lineas) {
             $this->response
                 ->setHttpCode(Response::HTTP_BAD_REQUEST)
                 ->json([

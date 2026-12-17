@@ -22,6 +22,7 @@ namespace FacturaScripts\Test\Core\Lib\Import;
 use FacturaScripts\Core\Lib\Import\CSVImport;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Dinamic\Model\EmailNotification;
+use ParseCsv\Csv;
 use PHPUnit\Framework\TestCase;
 
 final class CSVImportTest extends TestCase
@@ -57,6 +58,36 @@ final class CSVImportTest extends TestCase
 
         // restauramos el valor original
         Tools::settingsSet('default', 'codpais', $originalCodpais);
+    }
+
+    public function testLangFoldersMatchSpanishFiles(): void
+    {
+        // getTableFilePath() busca las carpetas de idioma por las dos primeras letras en mayúsculas
+        $langPath = FS_FOLDER . '/Core/Data/Lang';
+        foreach (scandir($langPath) as $folder) {
+            if (in_array($folder, ['.', '..'], true)) {
+                continue;
+            }
+
+            $this->assertMatchesRegularExpression('/^[A-Z]{2}$/', $folder, 'Nombre de carpeta de idioma no válido: ' . $folder);
+
+            // cada CSV debe existir también en ES y tener sus mismas columnas y filas
+            foreach (glob($langPath . '/' . $folder . '/*.csv') as $filePath) {
+                $fileName = basename($filePath);
+                $esFilePath = $langPath . '/ES/' . $fileName;
+                $this->assertFileExists($esFilePath, 'No existe en ES: ' . $folder . '/' . $fileName);
+
+                // leemos los CSV igual que CSVImport::importFileSQL(), con detección automática del delimitador
+                $esCsv = $this->parseCsv($esFilePath);
+                $csv = $this->parseCsv($filePath);
+                $this->assertEquals($esCsv->titles, $csv->titles, 'Las columnas no coinciden con ES: ' . $folder . '/' . $fileName);
+                $this->assertEquals(
+                    array_column($esCsv->data, $esCsv->titles[0]),
+                    array_column($csv->data, $csv->titles[0]),
+                    'Las filas no coinciden con ES: ' . $folder . '/' . $fileName
+                );
+            }
+        }
     }
 
     public function testGetTableFilePathReturnsEmptyForSettings(): void
@@ -165,5 +196,64 @@ final class CSVImportTest extends TestCase
         } elseif ($dbType === 'postgresql') {
             $this->assertStringContainsString('ON CONFLICT', strtoupper($sql));
         }
+    }
+
+    public function encodingProvider(): array
+    {
+        $csv = "codigo;descripcion\n1;Financiación básica\n2;Peña € Muñoz\n";
+
+        return [
+            'utf8-bom' => ["\xEF\xBB\xBF" . $csv],
+            'utf8' => [$csv],
+            'windows-1252' => [mb_convert_encoding($csv, 'Windows-1252', 'UTF-8')],
+            'utf16le-bom' => ["\xFF\xFE" . mb_convert_encoding($csv, 'UTF-16LE', 'UTF-8')],
+            'utf16be-bom' => ["\xFE\xFF" . mb_convert_encoding($csv, 'UTF-16BE', 'UTF-8')],
+        ];
+    }
+
+    /**
+     * @dataProvider encodingProvider
+     */
+    public function testReadFileEncodings(string $content): void
+    {
+        $filePath = $this->writeTmpFile($content);
+        $csv = CSVImport::readFile($filePath);
+        unlink($filePath);
+
+        // los datos se devuelven en UTF-8 y sin BOM en el título de la primera columna
+        $this->assertEquals(['codigo', 'descripcion'], $csv->titles);
+        $this->assertEquals('Financiación básica', $csv->data[0]['descripcion']);
+        $this->assertEquals('Peña € Muñoz', $csv->data[1]['descripcion']);
+    }
+
+    public function testReadFileMissing(): void
+    {
+        $csv = CSVImport::readFile(FS_FOLDER . '/MyFiles/Tmp/no-existe-xyz123.csv');
+        $this->assertEmpty($csv->titles);
+        $this->assertEmpty($csv->data);
+    }
+
+    public function testImportFileSQLWithBom(): void
+    {
+        // un CSV con BOM, como los que genera CSVExport, debe generar SQL en UTF-8
+        $filePath = $this->writeTmpFile("\xEF\xBB\xBFname;subject\ntest;Notificación\n");
+        $sql = CSVImport::importFileSQL('test_table', $filePath);
+        unlink($filePath);
+
+        $this->assertStringContainsString('Notificación', $sql);
+        $this->assertTrue(mb_check_encoding($sql, 'UTF-8'), 'El SQL debería estar en UTF-8');
+    }
+
+    private function parseCsv(string $filePath): Csv
+    {
+        return CSVImport::readFile($filePath);
+    }
+
+    private function writeTmpFile(string $content): string
+    {
+        $filePath = FS_FOLDER . '/MyFiles/Tmp/test-csv-import-' . mt_rand(1, 99999) . '.csv';
+        Tools::folderCheckOrCreate(dirname($filePath));
+        file_put_contents($filePath, $content);
+        return $filePath;
     }
 }

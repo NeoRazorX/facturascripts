@@ -25,7 +25,6 @@ use FacturaScripts\Core\DataSrc\Provincias;
 use FacturaScripts\Core\Model\Base\PurchaseDocument;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Tools;
-use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\Pais;
 use FacturaScripts\Dinamic\Model\Proveedor;
 
@@ -99,6 +98,11 @@ class PurchasesHeaderHTML
             if (isset($formData[$key])) {
                 $model->{$key} = empty($formData[$key]) ? null : $formData[$key];
             }
+        }
+
+        // motivo de la rectificación: solo lo tienen las facturas
+        if (isset($formData['motivorect']) && $model->hasColumn('motivorect')) {
+            $model->motivorect = empty($formData['motivorect']) ? null : $formData['motivorect'];
         }
 
         // mods
@@ -200,7 +204,7 @@ class PurchasesHeaderHTML
     private static function detailModal(PurchaseDocument $model): string
     {
         return '<div class="modal fade" id="headerModal" tabindex="-1" aria-labelledby="headerModalLabel" aria-hidden="true">'
-            . '<div class="modal-dialog modal-dialog-centered">'
+            . '<div class="modal-dialog modal-dialog-centered modal-lg">'
             . '<div class="modal-content">'
             . '<div class="modal-header">'
             . '<h5 class="modal-title">' . Tools::trans('detail') . '</h5>'
@@ -221,6 +225,7 @@ class PurchasesHeaderHTML
             . self::renderField($model, 'fechadevengo')
             . self::renderField($model, 'hora')
             . self::renderField($model, 'operacion')
+            . self::renderField($model, 'motivorect')
             . self::renderField($model, 'femail')
             . self::renderField($model, 'coddivisa')
             . self::renderField($model, 'tasaconv')
@@ -259,13 +264,9 @@ class PurchasesHeaderHTML
             'disabled=""';
 
         if ($model->editable) {
-            $list = 'list="purchases-ciudades"';
-            $dataList = '<datalist id="purchases-ciudades">';
-
-            foreach (Ciudad::all([], ['ciudad' => 'ASC'], 0, 0) as $ciudad) {
-                $dataList .= '<option value="' . Tools::noHtml($ciudad->ciudad) . '">' . Tools::noHtml($ciudad->ciudad) . '</option>';
-            }
-            $dataList .= '</datalist>';
+            // las sugerencias se piden al escribir, con la acción find-city
+            $list = 'list="purchases-ciudades" oninput="return documentCitySearch(this);"';
+            $dataList = '<datalist id="purchases-ciudades"></datalist>';
         }
 
         return '<div class="col-sm-' . $size . '">'
@@ -423,6 +424,9 @@ class PurchasesHeaderHTML
 
             case 'numproveedor':
                 return self::numproveedor($model);
+
+            case 'motivorect':
+                return self::motivorect($model);
 
             case 'operacion':
                 return self::operacion($model);

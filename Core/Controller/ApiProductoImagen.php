@@ -23,7 +23,11 @@ use Exception;
 use FacturaScripts\Core\Response;
 use FacturaScripts\Core\Template\ApiController;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\UploadedFile;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Dinamic\Model\ApiAccess;
+use FacturaScripts\Dinamic\Model\AttachedFile;
+use FacturaScripts\Dinamic\Model\AttachedFileRelation;
 use FacturaScripts\Dinamic\Model\ProductoImagen;
 
 /**
@@ -100,24 +104,40 @@ class ApiProductoImagen extends ApiController
             return;
         }
 
-        // recorremos los archivos recibidos
-        foreach ($this->request->files->all() as $file) {
-            if (!$file->isValid()) {
-                continue;
-            }
-
-            if (!$file->isValidImage()) {
-                continue;
-            }
-
-            $file->move('MyFiles', $file->getClientOriginalName());
-            $this->model->path = $file->getClientOriginalName();
-        }
         foreach ($values as $key => $value) {
             $this->model->{$key} = $value;
         }
 
-        $this->saveResource();
+        // si se envía una imagen, la guardamos como archivo adjunto y la usamos en el registro
+        $attachedFile = null;
+        if (!empty($files)) {
+            $uploadFile = $this->getUploadedImage();
+            if (null === $uploadFile) {
+                $this->setError(Tools::lang()->trans('not-valid-image'));
+                return;
+            }
+
+            $attachedFile = $this->createAttachedFile($uploadFile);
+            if (null === $attachedFile) {
+                $this->setError($this->getSaveErrorMessage());
+                return;
+            }
+
+            $this->model->idfile = $attachedFile->idfile;
+        } elseif (false === $this->canUseFile()) {
+            $this->setError(Tools::lang()->trans('access-denied'), null, Response::HTTP_FORBIDDEN);
+            return;
+        }
+
+        if (false === $this->saveResource()) {
+            // no dejamos el archivo subido sin imagen de producto
+            $attachedFile?->delete();
+            return;
+        }
+
+        if ($attachedFile) {
+            $this->createFileRelation($attachedFile);
+        }
     }
 
     public function doPUT(): void
@@ -135,8 +155,15 @@ class ApiProductoImagen extends ApiController
             return;
         }
 
+        $previous = [$this->model->idfile, $this->model->idproducto];
         foreach ($values as $key => $value) {
             $this->model->{$key} = $value;
+        }
+
+        // si cambia el archivo o el producto, comprobamos que la clave puede usar ese archivo
+        if ($previous != [$this->model->idfile, $this->model->idproducto] && false === $this->canUseFile()) {
+            $this->setError(Tools::lang()->trans('access-denied'), null, Response::HTTP_FORBIDDEN);
+            return;
         }
 
         $this->saveResource();
@@ -158,6 +185,113 @@ class ApiProductoImagen extends ApiController
 
         // devolvemos todas las miniaturas existentes del archivo
         return $item->getThumbnails();
+    }
+
+    /**
+     * Indica si la clave puede asociar a la imagen el archivo que indica la petición, sin haberlo
+     * subido en ella. Solo si ya puede consultar los archivos adjuntos o si el archivo ya
+     * pertenece al producto: en otro caso obtendría el enlace de descarga de un adjunto ajeno.
+     */
+    private function canUseFile(): bool
+    {
+        if (empty($this->model->idfile) || $this->apiKey->fullaccess) {
+            return true;
+        }
+
+        $access = new ApiAccess();
+        $whereAccess = [
+            Where::eq('idapikey', $this->apiKey->id),
+            Where::eq('resource', 'attachedfiles'),
+        ];
+        if ($access->loadWhere($whereAccess) && $access->allowget) {
+            return true;
+        }
+
+        // el archivo ya es una imagen de este producto
+        $whereImage = [
+            Where::eq('idfile', $this->model->idfile),
+            Where::eq('idproducto', $this->model->idproducto),
+        ];
+        if (ProductoImagen::count($whereImage) > 0) {
+            return true;
+        }
+
+        // o ya está entre los adjuntos de este producto
+        $whereRelation = [
+            Where::eq('idfile', $this->model->idfile),
+            Where::eq('model', 'Producto'),
+            Where::eq('modelid', $this->model->idproducto),
+        ];
+        return AttachedFileRelation::count($whereRelation) > 0;
+    }
+
+    private function createAttachedFile(UploadedFile $uploadFile): ?AttachedFile
+    {
+        // movemos el archivo a MyFiles sin sobrescribir otro con el mismo nombre
+        $folder = Tools::folder('MyFiles');
+        Tools::folderCheckOrCreate($folder);
+        $name = $uploadFile->getClientOriginalName();
+        if (file_exists($folder . DIRECTORY_SEPARATOR . $name)) {
+            $name = mt_rand(1, 999999) . '_' . $name;
+        }
+
+        if (false === $uploadFile->move($folder, $name)) {
+            Tools::log()->error('file-move-error', ['%fileName%' => $uploadFile->getClientOriginalName()]);
+            return null;
+        }
+
+        // al guardarlo, el archivo se mueve a MyFiles/año/mes
+        $attachedFile = new AttachedFile();
+        $attachedFile->path = $name;
+        if ($attachedFile->save()) {
+            return $attachedFile;
+        }
+
+        if (file_exists($folder . DIRECTORY_SEPARATOR . $name)) {
+            unlink($folder . DIRECTORY_SEPARATOR . $name);
+        }
+
+        return null;
+    }
+
+    private function createFileRelation(AttachedFile $attachedFile): void
+    {
+        // la relación hace que la imagen aparezca también en los adjuntos del producto
+        $relation = new AttachedFileRelation();
+        $relation->idfile = $attachedFile->idfile;
+        $relation->model = 'Producto';
+        $relation->modelid = $this->model->idproducto;
+        $relation->modelcode = (string)$this->model->idproducto;
+        $relation->nick = empty($this->apiKey->nick) ? null : $this->apiKey->nick;
+        if (false === $relation->save()) {
+            Tools::log('api')->warning('api: can not link file ' . $attachedFile->idfile . ' to product ' . $this->model->idproducto);
+        }
+    }
+
+    private function getSaveErrorMessage(): string
+    {
+        $message = Tools::lang()->trans('record-save-error');
+        foreach (Tools::log()->read('', ['critical', 'error', 'info', 'notice', 'warning']) as $log) {
+            $message .= ' - ' . $log['message'];
+        }
+
+        return $message;
+    }
+
+    /**
+     * Devuelve la primera imagen válida recibida. Un campo con varios archivos (files[]) llega como array.
+     */
+    private function getUploadedImage(): ?UploadedFile
+    {
+        foreach ($this->request->files->all() as $item) {
+            foreach (is_array($item) ? $item : [$item] as $file) {
+                if ($file->isValid() && $file->isValidImage()) {
+                    return $file;
+                }
+            }
+        }
+
+        return null;
     }
 
     private function getWhereValues($filter, $operation, $defaultOperation = 'AND'): array
@@ -243,6 +377,13 @@ class ApiProductoImagen extends ApiController
         $operation = $this->request->query->getArray('operation');
         $order = $this->request->query->getArray('sort');
 
+        // el conector de cada filtro se concatena en el SQL: solo aceptamos AND u OR
+        $badOperations = array_keys(array_filter($operation, fn($value) => false === Where::isValidOperation($value)));
+        if (!empty($badOperations)) {
+            $this->setError('api: operation not allowed: ' . implode(', ', $badOperations));
+            return;
+        }
+
         // obtenemos los registros
         $where = $this->getWhereValues($filter, $operation);
         $data = [];
@@ -276,20 +417,20 @@ class ApiProductoImagen extends ApiController
             switch ($this->request->method()) {
                 case 'DELETE':
                     $this->doDELETE();
-                    break;
+                    return;
 
                 case 'GET':
                     $this->doGET();
-                    break;
+                    return;
 
                 case 'PATCH':
                 case 'PUT':
                     $this->doPUT();
-                    break;
+                    return;
 
                 case 'POST':
                     $this->doPOST();
-                    break;
+                    return;
             }
         } catch (Exception $exc) {
             $this->setError('API-ERROR: ' . $exc->getMessage(), null, Response::HTTP_INTERNAL_SERVER_ERROR);
@@ -303,19 +444,15 @@ class ApiProductoImagen extends ApiController
             ]);
     }
 
-    private function saveResource(): void
+    private function saveResource(): bool
     {
         if ($this->model->save()) {
             $this->setOk(Tools::lang()->trans('record-updated-correctly'), $this->model->toArray());
-            return;
+            return true;
         }
 
-        $message = Tools::lang()->trans('record-save-error');
-        foreach (Tools::log()->read('', ['critical', 'error', 'info', 'notice', 'warning']) as $log) {
-            $message .= ' - ' . $log['message'];
-        }
-
-        $this->setError($message, $this->model->toArray());
+        $this->setError($this->getSaveErrorMessage(), $this->model->toArray());
+        return false;
     }
 
     protected function setError(string $message, ?array $data = null, int $status = Response::HTTP_BAD_REQUEST): void

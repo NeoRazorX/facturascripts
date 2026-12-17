@@ -24,6 +24,7 @@ use FacturaScripts\Core\Lib\MyFilesToken;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\UploadedFile;
 use finfo;
 
 /**
@@ -70,19 +71,12 @@ class AttachedFile extends ModelClass
 
     public function delete(): bool
     {
-        // eliminamos el archivo
-        $fullPath = $this->getFullPath();
-        if (file_exists($fullPath) && false === unlink($fullPath)) {
-            Tools::log()->warning('cant-delete-file', ['%fileName%' => $this->path]);
-            return false;
-        }
+        // onDeleteBefore() consulta las imágenes de productos dentro de la transacción,
+        // donde no se pueden crear tablas: nos aseguramos de que ya existan
+        new ProductoImagen();
 
-        // eliminamos las relaciones con los productos
-        foreach (ProductoImagen::allWhereEq('idfile', $this->idfile) as $productoImage) {
-            $productoImage->delete();
-        }
-
-        // eliminamos el registro de la base de datos
+        // eliminamos el registro de la base de datos. El archivo y las relaciones
+        // con los productos se eliminan en onDeleteBefore()
         if (false === parent::delete()) {
             return false;
         }
@@ -104,12 +98,20 @@ class AttachedFile extends ModelClass
         return FS_FOLDER . '/' . $this->path;
     }
 
-    public static function getStorageLimit(): int
+    /**
+     * Devuelve el límite de almacenamiento en bytes, o 0 si no hay límite.
+     * En sistemas de 32 bits es float a partir de 2 GB.
+     */
+    public static function getStorageLimit(): int|float
     {
         return Tools::config('storage_limit', 0);
     }
 
-    public static function getStorageUsed(array $exclude = []): int
+    /**
+     * Devuelve el espacio ocupado en bytes. En sistemas de 32 bits es float a partir de 2 GB,
+     * igual que Tools::folderSize().
+     */
+    public static function getStorageUsed(array $exclude = []): int|float
     {
         return Cache::remember(self::STORAGE_USED_KEY, function () use ($exclude) {
             $size = 0;
@@ -188,8 +190,12 @@ class AttachedFile extends ModelClass
 
     public function test(): bool
     {
-        if (empty($this->idfile)) {
-            $this->idfile = $this->getNextCode();
+        // un registro nuevo siempre pasa por setFile(), aunque llegue con un idfile ya asignado:
+        // es lo que valida el path y mueve el archivo a su carpeta definitiva
+        if (empty($this->idfile) || false === $this->exists()) {
+            if (empty($this->idfile)) {
+                $this->idfile = $this->getNextCode();
+            }
             return $this->setFile() && parent::test();
         }
 
@@ -253,15 +259,38 @@ class AttachedFile extends ModelClass
     {
         switch ($field) {
             case 'path':
-                if ($this->getOriginal('path')) {
+                if (false === $this->checkNewFilePath()) {
+                    return false;
+                }
+
+                $originalPath = FS_FOLDER . '/' . $this->getOriginal('path');
+                if ($this->getOriginal('path') && $this->isInsideMyFiles($originalPath)) {
                     // remove old file
-                    unlink(FS_FOLDER . '/' . $this->getOriginal('path'));
+                    unlink($originalPath);
                 }
                 return $this->setFile();
 
             default:
                 return parent::onChange($field);
         }
+    }
+
+    protected function onDeleteBefore(): bool
+    {
+        // eliminamos las relaciones con los productos
+        foreach (ProductoImagen::allWhereEq('idfile', $this->idfile) as $productoImage) {
+            $productoImage->delete();
+        }
+
+        // eliminamos el archivo, solo si está dentro de MyFiles. Lo dejamos para el final
+        // porque es lo único que no se puede deshacer si algo impide la eliminación
+        $fullPath = $this->getFullPath();
+        if (file_exists($fullPath) && $this->isInsideMyFiles($fullPath) && false === unlink($fullPath)) {
+            Tools::log()->warning('cant-delete-file', ['%fileName%' => $this->path]);
+            return false;
+        }
+
+        return parent::onDeleteBefore();
     }
 
     /**
@@ -271,7 +300,18 @@ class AttachedFile extends ModelClass
      */
     protected function setFile(): bool
     {
+        if (false === $this->checkNewFilePath()) {
+            return false;
+        }
+
+        // la extensión se comprueba sobre el nombre ya normalizado, que es el que se guarda en disco
         $this->filename = $this->fixFileName($this->path);
+        if (UploadedFile::isBlockedFileName($this->filename)) {
+            Tools::log()->error('unsafe-file');
+            unlink(FS_FOLDER . '/MyFiles/' . $this->path);
+            return false;
+        }
+
         $newFolder = 'MyFiles/' . date('Y/m', strtotime($this->date));
         $newFolderPath = FS_FOLDER . '/' . $newFolder;
         if (false === Tools::folderCheckOrCreate($newFolderPath)) {
@@ -366,5 +406,37 @@ class AttachedFile extends ModelClass
                 }
                 break;
         }
+    }
+
+    /**
+     * Comprueba que path sea el nombre de un archivo situado directamente en MyFiles,
+     * sin carpetas ni recorrido de directorios, antes de moverlo a su carpeta definitiva.
+     *
+     * @return bool
+     */
+    private function checkNewFilePath(): bool
+    {
+        $name = (string)$this->path;
+        if (
+            $name === '' || $name !== basename($name) || in_array($name, ['.', '..'], true) ||
+            str_contains($name, '\\') || str_contains($name, "\0")
+        ) {
+            Tools::log()->error('unsafe-file');
+            return false;
+        }
+
+        if (false === is_file(FS_FOLDER . '/MyFiles/' . $name)) {
+            Tools::log()->error('file-not-found', ['%fileName%' => $name]);
+            return false;
+        }
+
+        return true;
+    }
+
+    private function isInsideMyFiles(string $filePath): bool
+    {
+        $realPath = realpath($filePath);
+        $folder = realpath(FS_FOLDER . '/MyFiles');
+        return $realPath !== false && $folder !== false && str_starts_with($realPath, $folder . DIRECTORY_SEPARATOR);
     }
 }

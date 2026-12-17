@@ -51,15 +51,23 @@ class EditFamilia extends EditController
 
     protected function addProductAction(): void
     {
+        if (false === $this->permissions->allowUpdate) {
+            Tools::log()->warning('not-allowed-update');
+            return;
+        } elseif (false === $this->validateFormToken()) {
+            return;
+        }
+
         $codes = $this->request->request->getArray('codes');
-        if (false === is_array($codes)) {
+        if (empty($codes) || false === is_array($codes)) {
+            Tools::log()->warning('no-selected-item');
             return;
         }
 
         $num = 0;
         foreach ($codes as $code) {
             $product = new Producto();
-            if (false === $product->loadFromCode($code)) {
+            if (false === $product->load($code)) {
                 continue;
             }
 
@@ -78,18 +86,19 @@ class EditFamilia extends EditController
     protected function createViews()
     {
         parent::createViews();
-        $this->setTabsPosition('bottom');
 
         // más pestañas
+        $this->createViewFamilies();
         $this->createViewProducts();
         $this->createViewNewProducts();
-        $this->createViewFamilies();
     }
 
     protected function createViewFamilies(string $viewName = 'ListFamilia'): void
     {
-        $this->addListView($viewName, 'Familia', 'subfamilies', 'fa-solid fa-sitemap')
+        $this->addListView($viewName, 'Familia', 'subfamilies', 'fa-solid fa-folder-tree')
+            ->addSearchFields(['descripcion', 'codfamilia'])
             ->addOrderBy(['codfamilia'], 'code')
+            ->addOrderBy(['numproductos'], 'products')
             // desactivamos la columna de familia padre y el botón de eliminar
             ->disableColumn('parent')
             ->setSettings('btnDelete', false);
@@ -97,7 +106,8 @@ class EditFamilia extends EditController
 
     protected function createViewNewProducts(string $viewName = 'ListProducto-new'): void
     {
-        $this->addListView($viewName, 'Producto', 'add', 'fa-solid fa-folder-plus');
+        $this->addListView($viewName, 'Producto', 'add', 'fa-solid fa-folder-plus')
+            ->setSettings('group', 'products');
         $this->createViewProductsCommon($viewName);
 
         // botón añadir producto
@@ -111,17 +121,9 @@ class EditFamilia extends EditController
 
     protected function createViewProducts(string $viewName = 'ListProducto'): void
     {
-        $this->addListView($viewName, 'Producto', 'products', 'fa-solid fa-cubes');
+        $this->addListView($viewName, 'Producto', 'products', 'fa-solid fa-cubes')
+            ->setSettings('group', 'products');
         $this->createViewProductsCommon($viewName);
-
-        // botón quitar producto
-        $this->tab($viewName)->addButton([
-            'action' => 'remove-product',
-            'color' => 'danger',
-            'confirm' => true,
-            'icon' => 'fa-solid fa-folder-minus',
-            'label' => 'remove-from-list'
-        ]);
     }
 
     protected function createViewProductsCommon(string $viewName): void
@@ -192,6 +194,17 @@ class EditFamilia extends EditController
             case 'ListProducto':
                 $where = [Where::eq('codfamilia', $codfamilia)];
                 $view->loadData('', $where);
+
+                // botón quitar producto, solamente si hay algún resultado
+                if ($view->count > 0) {
+                    $this->tab($viewName)->addButton([
+                        'action' => 'remove-product',
+                        'color' => 'danger',
+                        'confirm' => true,
+                        'icon' => 'fa-solid fa-folder-minus',
+                        'label' => 'remove-from-list'
+                    ]);
+                }
                 break;
 
             case 'ListProducto-new':
@@ -212,15 +225,23 @@ class EditFamilia extends EditController
 
     protected function removeProductAction(): void
     {
+        if (false === $this->permissions->allowUpdate) {
+            Tools::log()->warning('not-allowed-update');
+            return;
+        } elseif (false === $this->validateFormToken()) {
+            return;
+        }
+
         $codes = $this->request->request->getArray('codes');
-        if (false === is_array($codes)) {
+        if (empty($codes) || false === is_array($codes)) {
+            Tools::log()->warning('no-selected-item');
             return;
         }
 
         $num = 0;
         foreach ($codes as $code) {
             $product = new Producto();
-            if (false === $product->loadFromCode($code)) {
+            if (false === $product->load($code)) {
                 continue;
             }
 

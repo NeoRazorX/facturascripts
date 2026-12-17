@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2023-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2023-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -140,7 +140,7 @@ final class Request
     /** URL absoluta completa: protocolo, host, path y query string. */
     public function fullUrl(): string
     {
-        return $this->protocol() . '://' . $this->host() . $this->urlWithQuery();
+        return $this->scheme() . '://' . $this->host() . $this->urlWithQuery();
     }
 
     /**
@@ -368,18 +368,22 @@ final class Request
     }
 
     /**
-     * Devuelve la IP del cliente, dando prioridad a Cloudflare y X-Forwarded-For
-     * antes que REMOTE_ADDR. Si no hay nada disponible devuelve "::1".
+     * Devuelve la IP del cliente. Las cabeceras de proxy solo se usan si la petición llega desde
+     * un proxy de confianza (ver ClientIp).
      */
     public function ip(): string
     {
-        foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR'] as $field) {
-            if (!empty($_SERVER[$field])) {
-                return (string)$_SERVER[$field];
-            }
-        }
+        return Session::getClientIp();
+    }
 
-        return '::1';
+    /**
+     * Indica si la petición se ha realizado por HTTPS, según la variable HTTPS del servidor.
+     * No se tienen en cuenta las cabeceras de proxy, como X-Forwarded-Proto.
+     */
+    public function isSecure(): bool
+    {
+        $https = $_SERVER['HTTPS'] ?? '';
+        return !empty($https) && strtolower((string)$https) !== 'off';
     }
 
     /** Comprueba si el método HTTP coincide con el indicado (GET, POST, etc.). */
@@ -482,10 +486,10 @@ final class Request
             $this->request->get($key, $default);
     }
 
-    /** Indica si la petición se ha realizado por HTTPS. */
-    public function isSecure(): bool
+    /** Esquema de la petición: https o http. */
+    public function scheme(): string
     {
-        return $this->protocol() === 'https';
+        return $this->isSecure() ? 'https' : 'http';
     }
 
     /**

@@ -19,12 +19,14 @@
 
 namespace FacturaScripts\Test\Core\Model;
 
+use Closure;
 use FacturaScripts\Core\Lib\Calculator;
 use FacturaScripts\Core\Lib\ReceiptGenerator;
 use FacturaScripts\Core\Model\Base\ModelCore;
 use FacturaScripts\Core\Model\Asiento;
 use FacturaScripts\Core\Model\FacturaCliente;
 use FacturaScripts\Core\Model\FormaPago;
+use FacturaScripts\Core\Model\PagoCliente;
 use FacturaScripts\Core\Model\ReciboCliente;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
@@ -37,10 +39,56 @@ final class ReciboClienteTest extends TestCase
     use LogErrorsTrait;
     use RandomDataTrait;
 
+    /** @var int|null */
+    public static $blockedPayment;
+
+    /** @var int|null */
+    public static $blockedReceipt;
+
     public static function setUpBeforeClass(): void
     {
         self::setDefaultSettings();
         self::installAccountingPlan();
+    }
+
+    public function testCantChangeReceiptInvoice(): void
+    {
+        // creamos dos facturas
+        $invoice1 = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice1->exists(), 'can-not-create-random-invoice');
+        $invoice2 = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice2->exists(), 'can-not-create-random-invoice');
+
+        // obtenemos el recibo de la primera factura
+        $receipts = $invoice1->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+        $receipt = $receipts[0];
+
+        // guardar con el mismo idfactura como cadena (como llega del formulario) debe funcionar
+        $receipt->idfactura = (string)$invoice1->idfactura;
+        $this->assertTrue($receipt->save(), 'can-not-save-receipt-same-invoice');
+
+        // no se puede mover el recibo a otra factura
+        $receipt->idfactura = $invoice2->idfactura;
+        $this->assertFalse($receipt->save(), 'can-move-receipt-to-another-invoice');
+
+        // ni dejarlo sin factura
+        $receipt->idfactura = null;
+        $this->assertFalse($receipt->save(), 'can-remove-receipt-invoice');
+
+        // comprobamos que el recibo sigue en la primera factura
+        $this->assertTrue($receipt->reload(), 'can-not-reload-receipt');
+        $this->assertEquals($invoice1->idfactura, $receipt->idfactura, 'receipt-invoice-changed');
+        $this->assertCount(1, $invoice1->getReceipts(), 'bad-invoice1-receipts-count');
+        $this->assertCount(1, $invoice2->getReceipts(), 'bad-invoice2-receipts-count');
+
+        // eliminamos las facturas y sus sujetos
+        foreach ([$invoice1, $invoice2] as $invoice) {
+            $subject = $invoice->getSubject();
+            $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+            $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+            $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+        }
     }
 
     public function testCreateInvoiceCreateReceipt(): void
@@ -205,6 +253,29 @@ final class ReciboClienteTest extends TestCase
         $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
         $this->assertTrue($customer->delete(), 'can-not-delete-customer');
         $this->assertTrue($payMethod->delete(), 'can-not-delete-forma-pago');
+    }
+
+    public function testReceiptWithNullPaid(): void
+    {
+        // creamos una factura
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+
+        // la columna pagado no admite nulos: un recibo con pagado nulo se guarda como no pagado
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+        $receipt = $receipts[0];
+        $receipt->pagado = null;
+        $this->assertTrue($receipt->save(), 'can-not-save-receipt-with-null-paid');
+        $this->assertTrue($receipt->reload(), 'can-not-reload-receipt');
+        $this->assertFalse($receipt->pagado, 'receipt-paid');
+        $this->assertNull($receipt->fechapago, 'receipt-with-payment-date');
+
+        // eliminamos
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
     }
 
     public function testReceiptsTotalGreaterThanInvoice(): void
@@ -519,6 +590,190 @@ final class ReciboClienteTest extends TestCase
         $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
 
         // eliminamos el subject
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    public function testUnpayReceiptWithBankFeesReversesAccounting(): void
+    {
+        // creamos una factura
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+
+        // obtenemos el recibo impagado
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+
+        // marcamos el recibo como pagado con gastos bancarios
+        $receipts[0]->gastos = 10.0;
+        $receipts[0]->pagado = true;
+        $this->assertTrue($receipts[0]->save(), 'can-not-set-paid-receipt');
+
+        // desmarcamos el recibo como pagado
+        $receipts[0]->pagado = false;
+        $this->assertTrue($receipts[0]->save(), 'can-not-set-unpaid-receipt');
+
+        // debe haber dos pagos: el cobro y su anulación
+        $payments = $receipts[0]->getPayments();
+        $this->assertCount(2, $payments, 'should-have-two-payments');
+
+        // la anulación debe deshacer el cobro: el saldo de cada subcuenta en los dos asientos es cero
+        $balances = [];
+        foreach ($payments as $payment) {
+            $this->assertNotEmpty($payment->idasiento, 'payment-should-have-accounting-entry');
+
+            $entry = new Asiento();
+            $this->assertTrue($entry->load($payment->idasiento), 'can-not-load-accounting-entry');
+            $this->assertTrue($entry->isBalanced(), 'accounting-entry-not-balanced');
+            foreach ($entry->getLines() as $line) {
+                $balances[$line->codsubcuenta] = ($balances[$line->codsubcuenta] ?? 0.0) + $line->debe - $line->haber;
+            }
+        }
+        foreach ($balances as $code => $balance) {
+            $this->assertEqualsWithDelta(0.0, $balance, 0.001, 'bad-balance-after-unpay-' . $code);
+        }
+
+        // obtenemos el subject
+        $subject = $invoice->getSubject();
+
+        // eliminamos la factura
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+
+        // eliminamos el subject
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    public function testPaidReceiptFeesCanNotChange(): void
+    {
+        // creamos una factura
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+
+        // marcamos el recibo como pagado con gastos bancarios
+        $receipt = $invoice->getReceipts()[0];
+        $receipt->gastos = 10.0;
+        $receipt->pagado = true;
+        $this->assertTrue($receipt->save(), 'can-not-set-paid-receipt');
+
+        // no se pueden cambiar los gastos de un recibo pagado
+        $receipt->gastos = 0.0;
+        $this->assertFalse($receipt->save(), 'paid-receipt-fees-changed');
+
+        // tampoco cambiándolos a la vez que se desmarca el recibo
+        $receipt->pagado = false;
+        $this->assertFalse($receipt->save(), 'paid-receipt-fees-changed-on-unpay');
+
+        // el recibo sigue pagado, con los gastos originales y un único pago
+        $fresh = new ReciboCliente();
+        $this->assertTrue($fresh->load($receipt->idrecibo), 'can-not-load-receipt');
+        $this->assertTrue($fresh->pagado, 'receipt-should-be-paid');
+        $this->assertEqualsWithDelta(10.0, $fresh->gastos, 0.001, 'bad-receipt-fees');
+        $this->assertCount(1, $fresh->getPayments(), 'should-have-one-payment');
+
+        // desmarcado, ya se pueden cambiar los gastos
+        $fresh->pagado = false;
+        $this->assertTrue($fresh->save(), 'can-not-set-unpaid-receipt');
+        $fresh->gastos = 5.0;
+        $this->assertTrue($fresh->save(), 'can-not-change-unpaid-receipt-fees');
+        $this->assertCount(2, $fresh->getPayments(), 'should-have-two-payments');
+
+        // obtenemos el subject
+        $subject = $invoice->getSubject();
+
+        // eliminamos la factura
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+
+        // eliminamos el subject
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    public function testDeleteBeforeExtensionKeepsPayments(): void
+    {
+        // creamos una factura y marcamos su recibo como pagado
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+        $receipts[0]->pagado = true;
+        $this->assertTrue($receipts[0]->save(), 'can-not-set-paid-receipt');
+        $payments = $receipts[0]->getPayments();
+        $this->assertCount(1, $payments, 'should-have-one-payment');
+        $this->assertNotEmpty($payments[0]->idasiento, 'payment-should-have-accounting-entry');
+
+        // añadimos una extensión que impide eliminar este recibo, como hacen algunos plugins
+        self::$blockedReceipt = $receipts[0]->idrecibo;
+        ReciboCliente::addExtension(new class {
+            public function deleteBefore(): Closure
+            {
+                return function () {
+                    if ($this instanceof ReciboCliente && $this->idrecibo === ReciboClienteTest::$blockedReceipt) {
+                        return false;
+                    }
+                };
+            }
+        });
+
+        // el recibo no se puede eliminar y conserva su pago y el asiento del pago
+        $this->assertFalse($receipts[0]->delete(), 'receipt-should-not-be-deleted');
+        $this->assertTrue($receipts[0]->exists(), 'receipt-should-exist');
+        $this->assertCount(1, $receipts[0]->getPayments(), 'payment-should-not-be-deleted');
+        $this->assertTrue($payments[0]->getAccountingEntry()->exists(), 'payment-entry-should-not-be-deleted');
+
+        // retiramos el bloqueo
+        self::$blockedReceipt = null;
+
+        // obtenemos el subject
+        $subject = $invoice->getSubject();
+
+        // eliminamos la factura
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertFalse($payments[0]->exists(), 'payment-should-be-deleted');
+
+        // eliminamos el subject
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    public function testPaymentDeleteBeforeExtensionKeepsAccountingEntry(): void
+    {
+        // creamos una factura y marcamos su recibo como pagado
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+        $receipts[0]->pagado = true;
+        $this->assertTrue($receipts[0]->save(), 'can-not-set-paid-receipt');
+        $payments = $receipts[0]->getPayments();
+        $this->assertCount(1, $payments, 'should-have-one-payment');
+        $this->assertTrue($payments[0]->getAccountingEntry()->exists(), 'payment-should-have-accounting-entry');
+
+        // añadimos una extensión que impide eliminar este pago
+        self::$blockedPayment = $payments[0]->idpago;
+        PagoCliente::addExtension(new class {
+            public function deleteBefore(): Closure
+            {
+                return function () {
+                    if ($this instanceof PagoCliente && $this->idpago == ReciboClienteTest::$blockedPayment) {
+                        return false;
+                    }
+                };
+            }
+        });
+
+        // el pago no se puede eliminar y conserva su asiento
+        $this->assertFalse($payments[0]->delete(), 'payment-should-not-be-deleted');
+        $this->assertTrue($payments[0]->exists(), 'payment-should-exist');
+        $this->assertTrue($payments[0]->getAccountingEntry()->exists(), 'payment-entry-should-not-be-deleted');
+
+        // retiramos el bloqueo
+        self::$blockedPayment = null;
+
+        // eliminamos
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertFalse($payments[0]->exists(), 'payment-should-be-deleted');
         $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
         $this->assertTrue($subject->delete(), 'can-not-delete-subject');
     }

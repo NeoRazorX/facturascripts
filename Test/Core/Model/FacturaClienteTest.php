@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2021-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2021-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -19,17 +19,25 @@
 
 namespace FacturaScripts\Test\Core\Model;
 
+use Closure;
 use FacturaScripts\Core\DataSrc\Empresas;
 use FacturaScripts\Core\DataSrc\Retenciones;
 use FacturaScripts\Core\Lib\Calculator;
 use FacturaScripts\Core\Lib\InvoiceOperation;
 use FacturaScripts\Core\Lib\ProductType;
+use FacturaScripts\Core\Lib\RefundReason;
 use FacturaScripts\Core\Lib\RegimenIVA;
 use FacturaScripts\Core\Lib\Vies;
+use FacturaScripts\Core\Model\AttachedFile;
+use FacturaScripts\Core\Model\AttachedFileRelation;
 use FacturaScripts\Core\Model\Ejercicio;
 use FacturaScripts\Core\Model\FacturaCliente;
+use FacturaScripts\Core\Model\ReciboCliente;
+use FacturaScripts\Core\Model\Retencion;
 use FacturaScripts\Core\Model\Stock;
+use FacturaScripts\Core\Model\Subcuenta;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\Where;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use FacturaScripts\Test\Traits\RandomDataTrait;
@@ -40,6 +48,9 @@ final class FacturaClienteTest extends TestCase
     use DefaultSettingsTrait;
     use LogErrorsTrait;
     use RandomDataTrait;
+
+    /** @var int|null */
+    public static $blockedId;
 
     const INVOICE_NOTES = 'Test, 2, 3.';
     const INVOICE_REF = 'J567-987';
@@ -298,6 +309,71 @@ final class FacturaClienteTest extends TestCase
         $this->assertTrue($customer->delete(), 'cant-delete-customer');
     }
 
+    public function testUpdatedAccountingEntryKeepsAttachedFiles(): void
+    {
+        // creamos el cliente
+        $customer = $this->getRandomCustomer();
+        $this->assertTrue($customer->save(), 'cant-create-customer');
+
+        // creamos la factura
+        $invoice = new FacturaCliente();
+        $invoice->setSubject($customer);
+        $this->assertTrue($invoice->save(), 'cant-create-invoice');
+
+        // añadimos una línea
+        $firstLine = $invoice->getNewLine();
+        $firstLine->cantidad = 1;
+        $firstLine->pvpunitario = self::PRODUCT1_PRICE;
+        $this->assertTrue($firstLine->save(), 'cant-save-first-line');
+
+        // recalculamos
+        $lines = $invoice->getLines();
+        $this->assertTrue(Calculator::calculate($invoice, $lines, true), 'cant-update-invoice');
+        $entry = $invoice->getAccountingEntry();
+        $this->assertTrue($entry->exists(), 'accounting-entry-not-found');
+
+        // adjuntamos un archivo al asiento
+        $name = 'asiento_' . $entry->idasiento . '_invoice.jpeg';
+        $source = FS_FOLDER . '/Test/__files/xss_img_src_onerror_alert(123).jpeg';
+        $this->assertTrue(copy($source, FS_FOLDER . '/MyFiles/' . $name), 'file-not-copied');
+
+        $file = new AttachedFile();
+        $file->path = $name;
+        $this->assertTrue($file->save(), 'file-cant-save');
+
+        $relation = new AttachedFileRelation();
+        $relation->idfile = $file->idfile;
+        $relation->model = $entry->modelClassName();
+        $relation->modelid = $entry->id();
+        $relation->modelcode = (string)$entry->id();
+        $relation->observations = 'Test';
+        $this->assertTrue($relation->save(), 'relation-cant-save');
+
+        // aplicamos un descuento para modificar el total de la factura, lo que regenera el asiento
+        $invoice->dtopor1 = 50;
+        Calculator::calculate($invoice, $lines, false);
+        $this->assertTrue($invoice->save(), 'cant-update-invoice-discount');
+        $newEntry = $invoice->getAccountingEntry();
+        $this->assertTrue($newEntry->exists(), 'updated-accounting-entry-not-found');
+        $this->assertNotEquals($entry->idasiento, $newEntry->idasiento, 'accounting-entry-not-regenerated');
+
+        // el archivo ya no está relacionado con el asiento anterior, sino con el nuevo
+        $whereModel = Where::eq('model', $entry->modelClassName());
+        $this->assertEquals(0, AttachedFileRelation::count([$whereModel, Where::eq('modelid', $entry->idasiento)]));
+        $newRelations = AttachedFileRelation::all([$whereModel, Where::eq('modelid', $newEntry->idasiento)]);
+        $this->assertCount(1, $newRelations, 'attached-file-not-moved');
+        $this->assertEquals($file->idfile, $newRelations[0]->idfile, 'bad-attached-file');
+        $this->assertEquals('Test', $newRelations[0]->observations, 'bad-observations');
+        $this->assertEquals((string)$newEntry->idasiento, $newRelations[0]->modelcode, 'bad-modelcode');
+
+        // eliminamos
+        $this->assertTrue($invoice->delete(), 'cant-delete-invoice');
+        $this->assertFalse($newRelations[0]->exists(), 'relation-not-deleted');
+        $this->assertTrue($file->delete(), 'file-cant-delete');
+        $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($customer->delete(), 'cant-delete-customer');
+    }
+
     public function testCantUpdateOrDeleteNonEditableInvoice(): void
     {
         // creamos el cliente
@@ -397,6 +473,65 @@ final class FacturaClienteTest extends TestCase
         $this->assertTrue($invoice->delete(), 'cant-delete-invoice');
         $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
         $this->assertTrue($customer->delete(), 'cant-delete-customer');
+    }
+
+    public function testInvoiceRetentionsWithSameRate(): void
+    {
+        // si el país no es España, saltamos el test
+        if (Tools::config('codpais') !== 'ESP') {
+            $this->markTestSkipped('country-is-not-spain');
+        }
+
+        // dos retenciones con el mismo porcentaje y distinta subcuenta: el cliente usa la segunda
+        $percentage = round(30 + mt_rand(1, 60000) / 1000, 3);
+        $retention1 = $this->createRetention('A', $percentage, '4730000097');
+        $retention2 = $this->createRetention('B', $percentage, '4730000098');
+        $customer = $this->getRandomCustomer();
+        $customer->codretencion = $retention2->codretencion;
+        $this->assertTrue($customer->save(), 'cant-create-customer');
+
+        $invoice = new FacturaCliente();
+        $invoice->setSubject($customer);
+        $this->assertTrue($invoice->save(), 'cant-create-invoice');
+
+        // la primera línea lleva la retención del cliente y la segunda, la otra
+        $line1 = $invoice->getNewLine();
+        $line1->pvpunitario = 100;
+        $this->assertTrue($line1->save(), 'cant-save-line-1');
+
+        $line2 = $invoice->getNewLine();
+        $line2->setRetention($retention1->codretencion);
+        $line2->pvpunitario = 50;
+        $this->assertTrue($line2->save(), 'cant-save-line-2');
+
+        // una línea sin código de retención (anterior a guardarlo) se contabiliza con la del cliente
+        $line3 = $invoice->getNewLine();
+        $line3->codretencion = null;
+        $line3->pvpunitario = 10;
+        $this->assertTrue($line3->save(), 'cant-save-line-3');
+
+        $lines = $invoice->getLines();
+        $this->assertTrue(Calculator::calculate($invoice, $lines, true), 'cant-update-invoice');
+
+        // cada retención va a su subcuenta
+        $entry = $invoice->getAccountingEntry();
+        $this->assertTrue($entry->exists(), 'accounting-entry-not-found');
+        $amounts = ['4730000097' => 0.0, '4730000098' => 0.0];
+        foreach ($entry->getLines() as $line) {
+            if (isset($amounts[$line->codsubcuenta])) {
+                $amounts[$line->codsubcuenta] += $line->debe;
+            }
+        }
+        $this->assertEqualsWithDelta(110 * $percentage / 100, $amounts['4730000098'], 0.011, 'bad-subject-retention-amount');
+        $this->assertEqualsWithDelta(50 * $percentage / 100, $amounts['4730000097'], 0.011, 'bad-other-retention-amount');
+        $this->assertEqualsWithDelta($invoice->totalirpf, array_sum($amounts), 0.001, 'bad-total-retention');
+
+        // eliminamos
+        $this->assertTrue($invoice->delete(), 'cant-delete-invoice');
+        $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($customer->delete(), 'cant-delete-customer');
+        $this->deleteRetention($retention1, '4730000097', $invoice->codejercicio);
+        $this->deleteRetention($retention2, '4730000098', $invoice->codejercicio);
     }
 
     public function testCreateInvoiceWithSurcharge(): void
@@ -994,6 +1129,217 @@ final class FacturaClienteTest extends TestCase
         $this->assertTrue($customer->delete());
         $this->assertTrue($product->delete());
         $this->assertTrue($company->delete());
+    }
+
+    public function testRefundReason(): void
+    {
+        // creamos una factura y su rectificativa
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-invoice');
+        $refund = new FacturaCliente();
+        $refund->setSubject($invoice->getSubject());
+        $refund->codigorect = $invoice->codigo;
+        $refund->idfacturarect = $invoice->idfactura;
+        $this->assertTrue($refund->save(), 'can-not-create-refund');
+        $this->assertTrue($refund->isRefund(), 'refund-not-detected');
+
+        // una factura que no es rectificativa no guarda el motivo
+        $this->assertFalse($invoice->isRefund(), 'invoice-detected-as-refund');
+        $invoice->motivorect = RefundReason::ES_REFUND_REASON_80_4;
+        $this->assertTrue($invoice->save(), 'can-not-save-invoice');
+        $this->assertTrue($invoice->reload(), 'can-not-reload-invoice');
+        $this->assertNull($invoice->motivorect, 'refund-reason-saved-on-invoice');
+
+        // un motivo que no existe no se guarda
+        $refund->motivorect = 'NO_EXISTE';
+        $this->assertFalse($refund->save(), 'invalid-refund-reason-saved');
+
+        // un motivo de la lista se guarda
+        $refund->motivorect = RefundReason::ES_REFUND_REASON_80_4;
+        $this->assertTrue($refund->save(), 'can-not-save-refund-reason');
+        $this->assertTrue($refund->reload(), 'can-not-reload-refund');
+        $this->assertEquals(RefundReason::ES_REFUND_REASON_80_4, $refund->motivorect, 'bad-refund-reason');
+
+        // el motivo no se copia a otros documentos (por ejemplo, a una rectificativa)
+        $this->assertContains('motivorect', $refund::dontCopyFields(), 'refund-reason-is-copied');
+
+        // vacío se guarda como null
+        $refund->motivorect = '';
+        $this->assertTrue($refund->save(), 'can-not-save-empty-refund-reason');
+        $this->assertNull($refund->motivorect, 'empty-refund-reason-not-null');
+
+        // eliminamos
+        $subject = $invoice->getSubject();
+        $this->assertTrue($refund->delete(), 'can-not-delete-refund');
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    public function testRemovedRefundReasonDoesNotBlockSave(): void
+    {
+        // creamos una rectificativa con un motivo añadido por un plugin
+        RefundReason::add('TEST_REASON', 'test-reason');
+        $invoice = $this->getRandomCustomerInvoice();
+        $refund = new FacturaCliente();
+        $refund->setSubject($invoice->getSubject());
+        $refund->codigorect = $invoice->codigo;
+        $refund->idfacturarect = $invoice->idfactura;
+        $refund->motivorect = 'TEST_REASON';
+        $this->assertTrue($refund->save(), 'can-not-save-plugin-refund-reason');
+
+        // el plugin quita el motivo: la rectificativa se puede seguir guardando
+        RefundReason::remove('TEST_REASON');
+        $refund->observaciones = 'test';
+        $this->assertTrue($refund->save(), 'removed-refund-reason-blocks-save');
+        $this->assertTrue($refund->reload(), 'can-not-reload-refund');
+        $this->assertEquals('TEST_REASON', $refund->motivorect, 'bad-refund-reason');
+
+        // pero no se puede volver a asignar
+        $refund->motivorect = RefundReason::ES_REFUND_REASON_80_4;
+        $this->assertTrue($refund->save(), 'can-not-change-refund-reason');
+        $refund->motivorect = 'TEST_REASON';
+        $this->assertFalse($refund->save(), 'removed-refund-reason-saved');
+
+        // eliminamos
+        $refund->reload();
+        $subject = $invoice->getSubject();
+        $this->assertTrue($refund->delete(), 'can-not-delete-refund');
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    public function testPaidWithNullValue(): void
+    {
+        // una factura con la columna pagada a NULL (facturas antiguas o importadas) no debe lanzar TypeError
+        $invoice = new FacturaCliente();
+        $invoice->pagada = null;
+        $this->assertFalse($invoice->paid(), 'paid-null-is-not-false');
+
+        // los valores normales se comportan igual
+        $invoice->pagada = false;
+        $this->assertFalse($invoice->paid(), 'paid-false-is-not-false');
+        $invoice->pagada = true;
+        $this->assertTrue($invoice->paid(), 'paid-true-is-not-true');
+    }
+
+    private function createRetention(string $letter, float $percentage, string $codsubcuenta): Retencion
+    {
+        $retention = new Retencion();
+        $retention->codretencion = 'TR' . $letter . Tools::randomString(6);
+        $retention->codsubcuentaret = $codsubcuenta;
+        $retention->descripcion = 'Test ' . $letter;
+        $retention->porcentaje = $percentage;
+        $this->assertTrue($retention->save(), 'cant-save-retention');
+
+        return $retention;
+    }
+
+    private function deleteRetention(Retencion $retention, string $codsubcuenta, string $codejercicio): void
+    {
+        $subaccount = new Subcuenta();
+        $where = [Where::eq('codejercicio', $codejercicio), Where::eq('codsubcuenta', $codsubcuenta)];
+        if ($subaccount->loadWhere($where)) {
+            $this->assertTrue($subaccount->delete(), 'cant-delete-subaccount');
+        }
+
+        $this->assertTrue($retention->delete(), 'cant-delete-retention');
+    }
+
+    public function testDeleteBeforeExtensionKeepsReceiptsAndEntry(): void
+    {
+        // creamos una factura y marcamos su recibo como pagado
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+        $receipts[0]->pagado = true;
+        $this->assertTrue($receipts[0]->save(), 'can-not-set-paid-receipt');
+        $this->assertCount(1, $receipts[0]->getPayments(), 'should-have-one-payment');
+        $this->assertTrue($invoice->reload(), 'can-not-reload-invoice');
+        $hasEntry = $invoice->getAccountingEntry()->exists();
+        $numLines = count($invoice->getLines());
+
+        // añadimos una extensión que impide eliminar esta factura, como hacen algunos plugins
+        self::$blockedId = $invoice->idfactura;
+        FacturaCliente::addExtension(new class {
+            public function deleteBefore(): Closure
+            {
+                return function () {
+                    if ($this instanceof FacturaCliente && $this->idfactura === FacturaClienteTest::$blockedId) {
+                        return false;
+                    }
+                };
+            }
+        });
+
+        // la factura no se puede eliminar y conserva sus líneas, recibos, pagos y asiento
+        $this->assertFalse($invoice->delete(), 'invoice-should-not-be-deleted');
+        $this->assertTrue($invoice->exists(), 'invoice-should-exist');
+        $this->assertCount($numLines, $invoice->getLines(), 'lines-should-not-be-deleted');
+        $this->assertCount(1, $invoice->getReceipts(), 'receipt-should-not-be-deleted');
+        $this->assertCount(1, $receipts[0]->getPayments(), 'payment-should-not-be-deleted');
+        $this->assertSame($hasEntry, $invoice->getAccountingEntry()->exists(), 'entry-should-not-be-deleted');
+
+        // retiramos el bloqueo
+        self::$blockedId = null;
+
+        // eliminamos
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    public function testDeleteKeepsReceiptsWhenOneCantBeDeleted(): void
+    {
+        // creamos una factura con dos recibos
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-random-invoice');
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(1, $receipts, 'bad-invoice-receipts-count');
+        $resto = $receipts[0]->importe - 1;
+        $receipts[0]->importe = 1;
+        $this->assertTrue($receipts[0]->save(), 'can-not-update-receipt');
+
+        $newReceipt = new ReciboCliente();
+        $newReceipt->codcliente = $invoice->codcliente;
+        $newReceipt->coddivisa = $invoice->coddivisa;
+        $newReceipt->idempresa = $invoice->idempresa;
+        $newReceipt->idfactura = $invoice->idfactura;
+        $newReceipt->importe = $resto;
+        $newReceipt->setPaymentMethod($invoice->codpago);
+        $this->assertTrue($newReceipt->save(), 'can-not-create-receipt');
+
+        // añadimos una extensión que impide eliminar el último recibo
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(2, $receipts, 'bad-invoice-receipts-count');
+        self::$blockedId = $receipts[1]->idrecibo;
+        ReciboCliente::addExtension(new class {
+            public function deleteBefore(): Closure
+            {
+                return function () {
+                    if ($this instanceof ReciboCliente && $this->idrecibo === FacturaClienteTest::$blockedId) {
+                        return false;
+                    }
+                };
+            }
+        });
+
+        // la factura no se puede eliminar y conserva los dos recibos
+        $this->assertFalse($invoice->delete(), 'invoice-should-not-be-deleted');
+        $this->assertTrue($invoice->exists(), 'invoice-should-exist');
+        $this->assertCount(2, $invoice->getReceipts(), 'receipts-should-not-be-deleted');
+
+        // retiramos el bloqueo
+        self::$blockedId = null;
+
+        // eliminamos
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($subject->delete(), 'can-not-delete-subject');
     }
 
     protected function tearDown(): void

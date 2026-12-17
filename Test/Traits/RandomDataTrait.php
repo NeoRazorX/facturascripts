@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -159,10 +159,12 @@ trait RandomDataTrait
 
     protected function getRandomProduct(): Producto
     {
-        $num = mt_rand(1, 99999);
+        // sufijo aleatorio amplio: la referencia es única y un rango corto acaba chocando
+        // con otros productos del mismo test o con restos de ejecuciones anteriores
+        $code = bin2hex(random_bytes(6));
         $product = new Producto();
-        $product->referencia = 'test' . $num;
-        $product->descripcion = 'Test Product ' . $num;
+        $product->referencia = 'test' . $code;
+        $product->descripcion = 'Test Product ' . $code;
 
         return $product;
     }
@@ -240,7 +242,8 @@ trait RandomDataTrait
     protected function getRandomUser(): User
     {
         $user = new User();
-        $user->nick = 'user_' . mt_rand(1, 999);
+        // nick aleatorio amplio para que dos usuarios del mismo test no coincidan
+        $user->nick = 'user_' . bin2hex(random_bytes(6));
         $user->email = $user->nick . '@facturascripts.com';
         $user->setPassword(Tools::password());
 

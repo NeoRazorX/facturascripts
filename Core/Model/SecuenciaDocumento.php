@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Core\Model;
 
+use FacturaScripts\Core\DataSrc\Empresas;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
@@ -32,6 +33,9 @@ use FacturaScripts\Core\Tools;
 class SecuenciaDocumento extends ModelClass
 {
     use ModelTrait;
+
+    /** @var array Tipos de documento en los que la fecha debe seguir el orden de la numeración. */
+    const DATE_ORDERED_TYPES = ['FacturaCliente', 'FacturaProveedor'];
 
     /** @var string Código del ejercicio al que pertenece la secuencia. */
     public $codejercicio;
@@ -51,6 +55,9 @@ class SecuenciaDocumento extends ModelClass
     /** @var int Longitud utilizada al rellenar con ceros el número. */
     public $longnumero;
 
+    /** @var bool Indica si se mantiene la fecha del documento al rellenar un hueco. */
+    public $mantenerfecha;
+
     /** @var int Siguiente número disponible de la secuencia. */
     public $numero;
 
@@ -58,7 +65,7 @@ class SecuenciaDocumento extends ModelClass
     public $patron;
 
     /** @var bool Indica si debe validarse la composición del patrón. */
-    private static $pattern_test = false;
+    private static $pattern_test = true;
 
     /** @var string Tipo de documento al que se aplica la secuencia. */
     public $tipodoc;
@@ -66,12 +73,22 @@ class SecuenciaDocumento extends ModelClass
     /** @var bool Indica si se pueden reutilizar huecos existentes en la numeración. */
     public $usarhuecos;
 
+    /**
+     * Indica si esta secuencia admite mantener la fecha del documento al rellenar un hueco.
+     * Se excluyen las facturas, donde la fecha debe respetar el orden de la numeración.
+     */
+    public function canKeepDate(): bool
+    {
+        return false === in_array($this->tipodoc, static::DATE_ORDERED_TYPES, true);
+    }
+
     public function clear(): void
     {
         parent::clear();
         $this->idempresa = Tools::settings('default', 'idempresa');
         $this->inicio = 1;
-        $this->longnumero = 6;
+        $this->longnumero = 1;
+        $this->mantenerfecha = false;
         $this->numero = 1;
         $this->patron = '{EJE}{SERIE}{0NUM}';
         $this->usarhuecos = false;
@@ -105,6 +122,7 @@ class SecuenciaDocumento extends ModelClass
     {
         // escapamos el html
         $this->patron = Tools::noHtml($this->patron);
+        $this->tipodoc = Tools::noHtml($this->tipodoc);
 
         if (empty($this->idempresa)) {
             $this->idempresa = Tools::settings('default', 'idempresa');
@@ -123,8 +141,13 @@ class SecuenciaDocumento extends ModelClass
             return false;
         }
 
-        // si usar huecos es false, tipodoc es FacturaCliente y el país predeterminado es España, mostramos aviso
-        if (!$this->usarhuecos && 'FacturaCliente' === $this->tipodoc && 'ESP' === Tools::settings('default', 'codpais')) {
+        // en facturas la fecha debe seguir el orden de la numeración, no permitimos mantenerla
+        if ($this->mantenerfecha && false === $this->canKeepDate()) {
+            $this->mantenerfecha = false;
+        }
+
+        // si usar huecos es false, tipodoc es FacturaCliente y la empresa de la secuencia es de España, mostramos aviso
+        if (!$this->usarhuecos && 'FacturaCliente' === $this->tipodoc && 'ESP' === Empresas::get($this->idempresa)->codpais) {
             Tools::log()->error('use-holes-invoices-esp');
         }
 

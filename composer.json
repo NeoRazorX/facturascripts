@@ -24,13 +24,15 @@
     "ext-fileinfo": "*",
     "ext-gd": "*",
     "ext-json": "*",
+    "ext-mbstring": "*",
     "ext-mysqli": "*",
+    "ext-openssl": "*",
     "ext-pgsql": "*",
     "ext-simplexml": "*",
     "ext-zip": "*",
     "mk-j/php_xlsxwriter": "0.39",
     "parsecsv/php-parsecsv": "1.*",
-    "phpmailer/phpmailer": "6.*",
+    "phpmailer/phpmailer": "^7.4",
     "rospdf/pdf-php": "0.12.*",
     "twig/twig": "3.*",
     "globalcitizen/php-iban": "4.*",
@@ -40,7 +42,7 @@
   "require-dev": {
     "phpunit/phpunit": "9.*",
     "squizlabs/php_codesniffer": "3.*",
-    "phpstan/phpstan": "^0.12.93"
+    "phpstan/phpstan": "^2.1"
   },
   "autoload": {
     "psr-4": {

@@ -19,13 +19,17 @@
 
 namespace FacturaScripts\Core\Controller;
 
+use FacturaScripts\Core\AppKey;
 use FacturaScripts\Core\Base\Controller;
 use FacturaScripts\Core\Base\ControllerPermissions;
 use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Http;
 use FacturaScripts\Core\Internal\Forja;
+use FacturaScripts\Core\Internal\PhpExtensions;
 use FacturaScripts\Core\Internal\Plugin;
 use FacturaScripts\Core\Kernel;
+use FacturaScripts\Core\KernelException;
+use FacturaScripts\Core\Maintenance;
 use FacturaScripts\Core\Migrations;
 use FacturaScripts\Core\Plugins;
 use FacturaScripts\Core\Response;
@@ -42,6 +46,10 @@ use ZipArchive;
 class Updater extends Controller
 {
     const CORE_ZIP_FOLDER = 'facturascripts';
+    const DEPLOY_PENDING_FILE = 'update_deploy_pending';
+
+    /** Archivo de MyFiles con la versión del núcleo que completó el último post-update. */
+    const DEPLOYED_VERSION_FILE = 'update_deployed_version';
     const UPDATE_CORE_URL = 'https://facturascripts.com/DownloadBuild';
 
     /** @var array */
@@ -49,6 +57,9 @@ class Updater extends Controller
 
     /** @var bool */
     public $justRegistered = false;
+
+    /** @var Plugin[] */
+    public $obsoletePlugins = [];
 
     /** @var Telemetry */
     public $telemetryManager;
@@ -58,9 +69,14 @@ class Updater extends Controller
 
     public function __construct(string $className, string $uri = '')
     {
-        // si no existe el archivo Empresa en Dinamic, reconstruimos
-        if (!file_exists(Tools::folder('Dinamic', 'Model', 'Empresa.php'))) {
+        // si no existe el archivo Empresa en Dinamic, o acabamos de actualizar el núcleo, reconstruimos
+        // antes de nada, para que Dinamic tenga las clases de la nueva versión
+        $pendingFile = Tools::folder('MyFiles', self::DEPLOY_PENDING_FILE);
+        if (file_exists($pendingFile) || !file_exists(Tools::folder('Dinamic', 'Model', 'Empresa.php'))) {
             Plugins::deploy(true, false);
+            if (file_exists($pendingFile)) {
+                unlink($pendingFile);
+            }
         }
 
         parent::__construct($className, $uri);
@@ -78,6 +94,18 @@ class Updater extends Controller
     public static function getCoreVersion(): float
     {
         return Kernel::version();
+    }
+
+    /**
+     * Devuelve los plugins instalados que están marcados como obsoletos en la forja.
+     *
+     * @return Plugin[]
+     */
+    public static function getObsoletePlugins(): array
+    {
+        return array_values(array_filter(Plugins::list(), static function (Plugin $plugin): bool {
+            return $plugin->isObsolete();
+        }));
     }
 
     public static function getUpdateItems(): array
@@ -116,12 +144,31 @@ class Updater extends Controller
      */
     public function privateCore(&$response, $user, $permissions)
     {
+        // solo los administradores pueden usar esta página
+        if (false === $user->admin) {
+            throw new KernelException('AccessDenied', Tools::trans('access-denied'));
+        }
+
         parent::privateCore($response, $user, $permissions);
 
         $this->telemetryManager = new Telemetry();
 
-        // en las acciones que escriben en disco, comprobamos que las carpetas sean escribibles
         $action = $this->request->get('action', '');
+
+        // si falta la clave de la instalación en el config.php, la añadimos
+        if (AppKey::isDerived()) {
+            $this->saveAppKey($action);
+        }
+
+        // avisamos de las extensiones de PHP que faltan
+        PhpExtensions::warnMissing();
+
+        // sin la extensión zip no se pueden instalar las actualizaciones
+        if (in_array($action, ['download', 'update']) && PhpExtensions::missing(['zip'])) {
+            return;
+        }
+
+        // en las acciones que escriben en disco, comprobamos que las carpetas sean escribibles
         if (in_array($action, ['cancel', 'download', 'post-update', 'update'])) {
             $folders = $this->notWritableFolders();
             if ($folders) {
@@ -132,6 +179,7 @@ class Updater extends Controller
             }
         }
 
+        $this->obsoletePlugins = self::getObsoletePlugins();
         $this->execAction($action);
     }
 
@@ -151,7 +199,33 @@ class Updater extends Controller
         }
 
         Tools::log()->notice('reloading');
-        $this->redirect($this->getClassName() . '?action=post-update', 3);
+        $url = $this->getClassName() . '?action=post-update&multireqtoken=' . $this->multiRequestProtection->newToken();
+        $this->redirect($url, 3);
+    }
+
+    /**
+     * Indica si se puede ejecutar el post-update. Tras actualizar el núcleo, la redirección la
+     * genera la versión anterior, que no envía el token del formulario: en ese caso la versión
+     * desplegada no coincide con la actual y se permite. En cualquier otro, se exige el token.
+     */
+    private function canPostUpdate(): bool
+    {
+        if ($this->deployedVersion() !== (string)Kernel::version()) {
+            return true;
+        }
+
+        // con el modo mantenimiento activo, index.php ya ha validado el token de mantenimiento
+        if (Maintenance::isActive() && '' !== $this->request->get(Maintenance::URL_PARAM, '')) {
+            return true;
+        }
+
+        return $this->validateFormToken();
+    }
+
+    private function deployedVersion(): string
+    {
+        $filePath = Tools::folder('MyFiles', self::DEPLOYED_VERSION_FILE);
+        return file_exists($filePath) ? trim((string)file_get_contents($filePath)) : '';
     }
 
     private function deleteCrashFilesAction(): void
@@ -177,7 +251,7 @@ class Updater extends Controller
         $files = glob(Tools::folder('MyFiles') . DIRECTORY_SEPARATOR . 'crash_*.json') ?: [];
         foreach ($files as $file) {
             $info = json_decode(file_get_contents($file), true);
-            if (empty($info['hash']) || !is_array($info['hash'])) {
+            if (empty($info['hash']) || !is_string($info['hash'])) {
                 continue;
             }
 
@@ -218,6 +292,25 @@ class Updater extends Controller
     }
 
     /**
+     * Desactiva un plugin obsoleto. Solo admite plugins marcados como obsoletos en la forja.
+     */
+    private function disableObsoletePluginAction(): void
+    {
+        if (false === $this->validateFormToken()) {
+            return;
+        }
+
+        $pluginName = $this->request->input('plugin', '');
+        foreach ($this->obsoletePlugins as $plugin) {
+            if ($plugin->name === $pluginName && $plugin->enabled) {
+                Plugins::disable($plugin->name);
+                Cache::clear();
+                return;
+            }
+        }
+    }
+
+    /**
      * Download selected update.
      */
     private function downloadAction(): void
@@ -242,6 +335,9 @@ class Updater extends Controller
             if ($http->saveAs(Tools::folder($item['filename']))) {
                 Tools::log()->notice('download-completed');
                 $this->updaterItems[$key]['downloaded'] = true;
+                if ($item['id'] != Forja::CORE_PROJECT_ID) {
+                    $this->updaterItems[$key]['warnings'] = self::getUpdateWarnings($item['filename']);
+                }
                 break;
             }
 
@@ -282,6 +378,10 @@ class Updater extends Controller
                 $this->disableBetaUpdatesAction();
                 return;
 
+            case 'disable-obsolete':
+                $this->disableObsoletePluginAction();
+                break;
+
             case 'download':
                 $this->downloadAction();
                 return;
@@ -320,11 +420,27 @@ class Updater extends Controller
         $this->setCoreWarnings();
     }
 
+    /**
+     * Desactiva el modo mantenimiento que activó la acción update, si esta petición es su continuación.
+     */
+    private function finishMaintenance(): void
+    {
+        // si la petición trae el token y ha llegado hasta aquí, index.php ya lo ha validado
+        if ('' !== $this->request->get(Maintenance::URL_PARAM, '')) {
+            Maintenance::disable();
+        }
+    }
+
     private static function getUpdateItemsCore(): array
     {
         $fileName = 'update-' . Forja::CORE_PROJECT_ID . '.zip';
         foreach (Forja::getBuilds(Forja::CORE_PROJECT_ID) as $build) {
             if ($build['version'] <= self::getCoreVersion()) {
+                continue;
+            }
+
+            // si la build requiere una versión de PHP más reciente, no la ofrecemos
+            if (false === Forja::isPhpCompatible($build)) {
                 continue;
             }
 
@@ -341,7 +457,8 @@ class Updater extends Controller
                 'url' => self::UPDATE_CORE_URL . '/' . Forja::CORE_PROJECT_ID . '/' . $build['version'],
                 'version' => $build['version'],
                 'mincore' => 0,
-                'maxcore' => 0
+                'maxcore' => 0,
+                'warnings' => []
             ];
 
             if ($build['stable']) {
@@ -358,6 +475,11 @@ class Updater extends Controller
 
     private static function getUpdateItemsPlugin(Plugin $plugin): array
     {
+        // los plugins obsoletos no se actualizan
+        if ($plugin->isObsolete()) {
+            return [];
+        }
+
         $id = $plugin->forja('idplugin', 0);
         $fileName = 'update-' . $id . '.zip';
         $coreVersion = self::getCoreVersion();
@@ -374,6 +496,9 @@ class Updater extends Controller
             if ($build['maxcore'] > 0 && $build['maxcore'] < $coreVersion) {
                 continue; // Build demasiado antigua para el core actual
             }
+            if (false === Forja::isPhpCompatible($build)) {
+                continue; // Requiere una versión de PHP más reciente
+            }
 
             $item = [
                 'description' => Tools::trans('plugin-update', [
@@ -389,7 +514,8 @@ class Updater extends Controller
                 'url' => self::UPDATE_CORE_URL . '/' . $id . '/' . $build['version'],
                 'version' => $build['version'],
                 'mincore' => $build['mincore'],
-                'maxcore' => $build['maxcore']
+                'maxcore' => $build['maxcore'],
+                'warnings' => self::getUpdateWarnings($fileName)
             ];
 
             if ($build['stable']) {
@@ -402,6 +528,43 @@ class Updater extends Controller
         }
 
         return [];
+    }
+
+    /**
+     * Devuelve los avisos de la actualización ya descargada de un plugin: si no es compatible
+     * o requiere plugins o extensiones de PHP que no tenemos.
+     */
+    private static function getUpdateWarnings(string $fileName): array
+    {
+        $zipPath = Tools::folder($fileName);
+        if (false === file_exists($zipPath)) {
+            return [];
+        }
+
+        $plugin = Plugin::getFromZip($zipPath);
+        if (null === $plugin) {
+            return [];
+        }
+
+        $warnings = [];
+        if (false === $plugin->compatible) {
+            $warnings[] = $plugin->compatibilityDescription();
+        }
+
+        $enabledPlugins = Plugins::enabled();
+        foreach ($plugin->require as $require) {
+            if (false === in_array($require, $enabledPlugins)) {
+                $warnings[] = Tools::trans('plugin-needed', ['%pluginName%' => $require]);
+            }
+        }
+
+        foreach ($plugin->require_php as $require) {
+            if (false === extension_loaded($require)) {
+                $warnings[] = Tools::trans('php-extension-needed', ['%extension%' => $require]);
+            }
+        }
+
+        return $warnings;
     }
 
     private function notWritableFolders(): array
@@ -439,14 +602,52 @@ class Updater extends Controller
 
     private function postUpdateAction(): void
     {
+        if (false === $this->canPostUpdate()) {
+            return;
+        }
+
         $plugName = $this->request->get('init', '');
         if ($plugName) {
             Plugins::deploy(true, true);
+            $this->finishMaintenance();
+            $this->saveDeployedVersion();
             return;
         }
 
         Migrations::run();
         Plugins::deploy(true, true);
+        $this->finishMaintenance();
+        $this->saveDeployedVersion();
+
+        // informamos a la telemetría de la nueva versión del core y de la lista de plugins
+        $this->telemetryManager->update(true);
+    }
+
+    /**
+     * Añade FS_APP_KEY al config.php. Si no se puede escribir, avisa con la línea a añadir.
+     */
+    private function saveAppKey(string $action): void
+    {
+        // los formularios enviados vienen firmados con la clave derivada: esperamos a una visita normal
+        if ('' !== $action) {
+            return;
+        }
+
+        $key = defined('FS_APP_KEY') ? null : AppKey::saveToConfig();
+        if (null !== $key) {
+            // la usamos ya en esta petición, para que los formularios de la página sigan siendo válidos
+            define('FS_APP_KEY', $key);
+            return;
+        }
+
+        Tools::log()->warning('app-key-missing', [
+            '%line%' => "define('FS_APP_KEY', '" . AppKey::generate() . "');"
+        ]);
+    }
+
+    private function saveDeployedVersion(): void
+    {
+        file_put_contents(Tools::folder('MyFiles', self::DEPLOYED_VERSION_FILE), (string)Kernel::version());
     }
 
     private function setCoreWarnings(): void
@@ -475,8 +676,8 @@ class Updater extends Controller
                 continue;
             }
 
-            // ¿Hay actualización para el nuevo core?
-            if ($plugin->forja('maxcore', 0) >= $newCore) {
+            // ¿Hay actualización para el nuevo core? Los obsoletos no se actualizan
+            if (false === $plugin->isObsolete() && $plugin->forja('maxcore', 0) >= $newCore) {
                 $this->coreUpdateWarnings[$plugin->name] = Tools::trans('plugin-need-update', [
                     '%plugin%' => $plugin->name
                 ]);
@@ -522,17 +723,43 @@ class Updater extends Controller
             }
         }
 
+        // activamos el modo mantenimiento hasta que termine el post-update, para que el resto
+        // de peticiones, el cron y la cola de trabajos no ejecuten código a medio sustituir
+        $maintenance = Maintenance::enable();
+        $maintenanceToken = Maintenance::token();
+
         // extract core/plugin zip file
         $done = ($idItem == Forja::CORE_PROJECT_ID) ?
             $this->updateCore($zip, $fileName) :
             $this->updatePlugin($zip, $fileName);
 
+        if (false === $done && $maintenance) {
+            Maintenance::disable();
+        }
+
         if ($done) {
-            Plugins::deploy(true, false);
+            // a partir de aquí no ejecutamos nada más en esta petición: las clases cargadas en memoria
+            // son de la versión anterior y se mezclarían con las nuevas del disco.
+            // Dinamic se reconstruye al empezar la siguiente petición (post-update)
+            Kernel::markCodeReplaced();
+            if ($idItem == Forja::CORE_PROJECT_ID) {
+                file_put_contents(Tools::folder('MyFiles', self::DEPLOY_PENDING_FILE), Tools::dateTime());
+            }
+            if (function_exists('opcache_reset')) {
+                @opcache_reset();
+            }
+
             Cache::clear();
             $this->setTemplate(false);
             $this->response->setContent('reloading...');
-            $this->redirect($this->getClassName() . '?action=post-update&init=' . $init, 3);
+
+            // el post-update lleva el token para atravesar el modo mantenimiento
+            $url = $this->getClassName() . '?action=post-update&init=' . $init
+                . '&multireqtoken=' . $this->multiRequestProtection->newToken();
+            if ($maintenanceToken) {
+                $url .= '&' . Maintenance::URL_PARAM . '=' . $maintenanceToken;
+            }
+            $this->redirect($url, 3);
         }
     }
 
@@ -566,11 +793,7 @@ class Updater extends Controller
         }
 
         // update files
-        foreach (['index.php', 'replace_index_to_restore.php'] as $name) {
-            $origin = Tools::folder(self::CORE_ZIP_FOLDER, $name);
-            $dest = Tools::folder($name);
-            copy($origin, $dest);
-        }
+        self::updateRootFiles(Tools::folder(self::CORE_ZIP_FOLDER), Tools::folder());
 
         // remove zip folder
         Tools::folderDelete(Tools::folder(self::CORE_ZIP_FOLDER));
@@ -587,6 +810,21 @@ class Updater extends Controller
         // remove zip file
         unlink(Tools::folder($fileName));
         return $return;
+    }
+
+    private static function updateRootFiles(string $originFolder, string $destFolder): void
+    {
+        foreach (['index.php', 'replace_index_to_restore.php'] as $name) {
+            copy($originFolder . DIRECTORY_SEPARATOR . $name, $destFolder . DIRECTORY_SEPARATOR . $name);
+        }
+
+        // Opcache solo compara la fecha de modificación: si replace_index_to_restore.php tiene la misma
+        // que index.php, al renombrarlo seguiría ejecutándose el index.php en caché
+        $index = $destFolder . DIRECTORY_SEPARATOR . 'index.php';
+        $restore = $destFolder . DIRECTORY_SEPARATOR . 'replace_index_to_restore.php';
+        if (file_exists($index) && file_exists($restore)) {
+            touch($restore, filemtime($index) - 60);
+        }
     }
 
     private function willItWorkOnNewCore(Plugin $plugin, float $newCore): bool

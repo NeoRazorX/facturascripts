@@ -25,6 +25,7 @@ use FacturaScripts\Core\DataSrc\Empresas;
 use FacturaScripts\Core\DataSrc\FormasPago;
 use FacturaScripts\Core\DataSrc\Series;
 use FacturaScripts\Core\Lib\InvoiceOperation;
+use FacturaScripts\Core\Lib\RefundReason;
 use FacturaScripts\Core\Model\Base\BusinessDocument;
 use FacturaScripts\Core\Model\Base\PurchaseDocument;
 use FacturaScripts\Core\Model\Base\TransformerDocument;
@@ -47,8 +48,9 @@ trait CommonSalesPurchases
     {
         $user = Session::user();
 
-        // si el usuario no existe, devolvemos false
-        if (false === $user->exists()) {
+        // si no hay usuario en la sesión, devolvemos false. El de la sesión ya se cargó de la base de datos
+        // al autenticar: no lo comprobamos otra vez, porque esto se ejecuta en cada línea del documento
+        if (empty($user->nick)) {
             return false;
         }
 
@@ -393,19 +395,50 @@ trait CommonSalesPurchases
             $btnClass = 'btn w-100 btn-danger btn-spin-action';
         }
 
-        // añadimos los estados posibles. Siempre se puede cambiar el estado, incluso si
-        // ya generó documentos: al reabrir y volver a aprobar solamente se genera lo pendiente.
-        $options = [];
+        // si el documento no es editable y ya tiene documentos hijos, no se puede cambiar el estado
+        if (false === $model->editable && count($model->childrenDocuments()) > 0) {
+            return '<div class="col-sm-auto">'
+                . '<div class="mb-2">'
+                . '<button type="button" class="' . $btnClass . '">'
+                . '<i class="' . static::idestadoIcon($status) . ' fa-fw"></i> ' . $status->nombre
+                . '</button>'
+                . '<input type="hidden" name="idestado" value="' . $model->idestado . '">'
+                . '</div>'
+                . '</div>';
+        }
+
+        // añadimos los estados posibles en el orden configurado
+        $reopenOptions = [];
+        $otherOptions = [];
         foreach ($model->getAvailableStatus() as $sta) {
             // si está seleccionado o no activo, lo saltamos
             if ($sta->idestado === $model->idestado || false === $sta->activo) {
                 continue;
             }
 
-            $options[] = '<a class="dropdown-item' . static::idestadoTextColor($sta) . '"'
+            $option = '<a class="dropdown-item' . static::idestadoTextColor($sta) . '"'
                 . ' href="#" onclick="return ' . $jsName . '(\'save-status\', \'' . $sta->idestado . '\', this);">'
                 . '<i class="' . static::idestadoIcon($sta, true) . ' fa-fw"></i> ' . $sta->nombre . '</a>';
+
+            // si el documento es editable, no separamos los estados
+            if ($model->editable || false === $sta->editable) {
+                $otherOptions[] = $option;
+                continue;
+            }
+
+            $reopenOptions[] = $option;
         }
+
+        // si el documento no es editable, los estados editables sirven para reabrirlo
+        $options = [];
+        if (count($reopenOptions) > 0) {
+            $options[] = '<h6 class="dropdown-header">' . Tools::trans('re-open') . '</h6>';
+            array_push($options, ...$reopenOptions);
+            if (count($otherOptions) > 0) {
+                $options[] = '<div class="dropdown-divider"></div>';
+            }
+        }
+        array_push($options, ...$otherOptions);
 
         // añadimos la opción de agrupar o partir (excepto facturas y documentos no editables)
         if ($model->editable && false === in_array($model->modelClassName(), ['FacturaCliente', 'FacturaProveedor'])) {
@@ -496,6 +529,30 @@ trait CommonSalesPurchases
             . '</div>';
     }
 
+    /**
+     * Selector del motivo de la rectificación, solo en las facturas rectificativas.
+     */
+    protected static function motivorect(BusinessDocument $model): string
+    {
+        if (false === method_exists($model, 'isRefund') || false === $model->isRefund()) {
+            return '';
+        }
+
+        $options = ['<option value="">' . Tools::trans('refund-reason-none') . '</option>'];
+        foreach (RefundReason::all() as $key => $value) {
+            $options[] = ($key === $model->motivorect) ?
+                '<option value="' . $key . '" selected>' . Tools::trans($value) . '</option>' :
+                '<option value="' . $key . '">' . Tools::trans($value) . '</option>';
+        }
+
+        $attributes = $model->editable ? ' name="motivorect"' : ' disabled';
+        return '<div class="col-sm-6">'
+            . '<div class="mb-2">' . Tools::trans('refund-reason')
+            . '<select' . $attributes . ' class="form-select">' . implode('', $options) . '</select>'
+            . '</div>'
+            . '</div>';
+    }
+
     protected static function netosindto(BusinessDocument $model): string
     {
         $nf0 = Tools::settings('default', 'decimals', 2);
@@ -567,7 +624,7 @@ trait CommonSalesPurchases
         }
 
         // en rojo solo si además está vencida; si todavía está en plazo, en neutro
-        $overdue = property_exists($model, 'vencida') && $model->vencida;
+        $overdue = $model->hasColumn('vencida') && $model->vencida;
         $btnClass = $overdue ? 'btn-outline-danger' : 'btn-outline-secondary';
         $btnIcon = $overdue ? 'fa-calendar-xmark' : 'fa-money-bill-wave';
         $btnLabel = $overdue ? Tools::trans('overdue') : Tools::trans('unpaid');

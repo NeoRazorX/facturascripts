@@ -23,6 +23,7 @@ use Exception;
 use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Contract\ControllerInterface;
 use FacturaScripts\Core\Kernel;
+use FacturaScripts\Core\Maintenance;
 use FacturaScripts\Core\Plugins;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
@@ -47,13 +48,24 @@ use FacturaScripts\Dinamic\Model\Producto;
 use FacturaScripts\Dinamic\Model\ReciboCliente;
 use FacturaScripts\Dinamic\Model\ReciboProveedor;
 use FacturaScripts\Dinamic\Model\WorkEvent;
-use ParseCsv\Csv;
 
 /**
  * Controlador que ejecuta las tareas programadas (cron) del núcleo y de los plugins.
  */
 class Cron implements ControllerInterface
 {
+    /** Máximo de documentos cuyo contador de archivos adjuntos se revisa en cada ejecución. */
+    const ATTACHED_RELATIONS_MAX_DOCS = 20000;
+
+    /** Máximo de segundos que se dedican en cada ejecución a revisar contadores de archivos adjuntos. */
+    const ATTACHED_RELATIONS_MAX_SECONDS = 60;
+
+    /** Archivo de MyFiles/Tmp donde se guarda el progreso de la revisión de contadores de archivos adjuntos. */
+    const ATTACHED_RELATIONS_PROGRESS_FILE = 'cron-attached-relations.json';
+
+    /** Máximo de relaciones huérfanas con archivos adjuntos que se eliminan por modelo en cada ejecución. */
+    const ORPHAN_RELATIONS_LIMIT = 1000;
+
     public function __construct(string $className, string $url = '')
     {
     }
@@ -71,14 +83,17 @@ class Cron implements ControllerInterface
         echo PHP_EOL . PHP_EOL . Tools::trans('starting-cron');
         ob_flush();
 
-        // ejecutamos el cron de cada plugin
-        $this->runPlugins();
+        // ejecutamos el cron de cada plugin, los trabajos del core y la cola de trabajos.
+        // Si mientras tanto se activa el modo mantenimiento (se está instalando una actualización),
+        // no continuamos con el resto: el código puede estar a medio sustituir
+        foreach (['runPlugins', 'runCoreJobs', 'runWorkQueue'] as $step) {
+            $this->{$step}();
 
-        // ejecutamos los trabajos del core
-        $this->runCoreJobs();
-
-        // ejecutamos la cola de trabajos
-        $this->runWorkQueue();
+            if (Maintenance::isActive()) {
+                echo PHP_EOL . PHP_EOL . Tools::trans('cron-maintenance-mode') . PHP_EOL . PHP_EOL;
+                return;
+            }
+        }
 
         // mostramos los mensajes del log
         $levels = ['critical', 'error', 'info', 'notice', 'warning'];
@@ -193,6 +208,67 @@ END;
         Tools::log('cron')->notice('old-work-events-delete-ok');
     }
 
+    /**
+     * Elimina las relaciones con archivos adjuntos cuyo registro ya no existe.
+     * Los archivos se conservan en la biblioteca.
+     *
+     * Las huérfanas se buscan con una consulta por modelo, y se eliminan como máximo
+     * ORPHAN_RELATIONS_LIMIT por modelo en cada ejecución: el resto queda para la siguiente.
+     */
+    protected function removeOrphanAttachedRelations(): void
+    {
+        // modelos con archivos adjuntos
+        $relTable = AttachedFileRelation::tableName();
+        $rows = AttachedFileRelation::table()->select('model')->groupBy('model')->get();
+        foreach ($rows as $row) {
+            // si no existe la clase, puede ser de un plugin desactivado: no tocamos sus relaciones
+            $name = (string)$row['model'];
+            $modelClass = '\\FacturaScripts\\Dinamic\\Model\\' . $name;
+            if (
+                1 !== preg_match('/^[A-Za-z0-9_]+$/', $name) ||
+                false === class_exists($modelClass) ||
+                false === method_exists($modelClass, 'primaryColumn')
+            ) {
+                continue;
+            }
+
+            // si la clave del modelo es numérica cruzamos por modelid, porque modelcode puede contener
+            // otro valor, como el código del documento. Si es de texto, cruzamos por modelcode
+            $model = new $modelClass();
+            $table = $modelClass::tableName();
+            $key = $table . '.' . $modelClass::primaryColumn();
+            $type = $model->getModelFields()[$modelClass::primaryColumn()]['type'] ?? '';
+            $textKey = str_contains($type, 'char') || str_contains($type, 'text');
+            $relColumn = $relTable . ($textKey ? '.modelcode' : '.modelid');
+
+            // buscamos las relaciones de este modelo sin registro. Si no tienen
+            // un código válido no podemos comprobarlas: las dejamos
+            $query = AttachedFileRelation::table()
+                ->select($relTable . '.id')
+                ->leftJoin($table, $relColumn, $key)
+                ->whereEq($relTable . '.model', $name)
+                ->whereNull($key)
+                ->limit(self::ORPHAN_RELATIONS_LIMIT);
+            if ($textKey) {
+                $query->whereNotNull($relColumn)->whereNotEq($relColumn, '');
+            } else {
+                $query->whereNotEq($relColumn, 0);
+            }
+
+            $ids = array_column($query->get(), 'id');
+            foreach (array_chunk($ids, 100) as $chunk) {
+                foreach (AttachedFileRelation::all([Where::in('id', $chunk)], [], 0, 0) as $relation) {
+                    if (false === $relation->delete()) {
+                        Tools::log('cron')->error('record-deleted-error', [
+                            '%model%' => $relation->modelClassName(),
+                            '%id%' => $relation->id()
+                        ]);
+                    }
+                }
+            }
+        }
+    }
+
     protected function restoreNotifications(): void
     {
         echo PHP_EOL . PHP_EOL . Tools::trans('restoring-notifications') . ' ... ';
@@ -212,8 +288,7 @@ END;
         }
 
         // leemos el CSV y restauramos solo las que faltan
-        $csv = new Csv();
-        $csv->auto($filePath);
+        $csv = CSVImport::readFile($filePath);
 
         $restored = 0;
         foreach ($csv->data as $row) {
@@ -243,6 +318,7 @@ END;
         $this->job('update-attached-relations')
             ->everyDayAt(0)
             ->run(function () {
+                $this->removeOrphanAttachedRelations();
                 $this->updateAttachedRelations();
             });
 
@@ -287,6 +363,11 @@ END;
     protected function runPlugins(): void
     {
         foreach (Plugins::enabled() as $pluginName) {
+            // si se ha activado el modo mantenimiento, no ejecutamos el cron del resto de plugins
+            if (Maintenance::isActive()) {
+                break;
+            }
+
             $cronClass = '\\FacturaScripts\\Plugins\\' . $pluginName . '\\Cron';
             if (false === class_exists($cronClass)) {
                 continue;
@@ -353,6 +434,13 @@ END;
         }
     }
 
+    /**
+     * Actualiza el contador de archivos adjuntos de los documentos.
+     *
+     * En cada ejecución se revisan como máximo ATTACHED_RELATIONS_MAX_DOCS documentos, durante
+     * ATTACHED_RELATIONS_MAX_SECONDS segundos como mucho. El progreso se guarda en MyFiles/Tmp
+     * para continuar en la siguiente ejecución desde el último documento revisado.
+     */
     protected function updateAttachedRelations(): void
     {
         echo PHP_EOL . PHP_EOL . Tools::trans('updating-attached-relations') . ' ... ';
@@ -364,27 +452,52 @@ END;
             return;
         }
 
-        // elegimos un modelo al azar
         $models = [
             new AlbaranCliente(), new FacturaCliente(), new PedidoCliente(), new PresupuestoCliente(),
             new AlbaranProveedor(), new FacturaProveedor(), new PedidoProveedor(), new PresupuestoProveedor()
         ];
-        shuffle($models);
-        echo $models[0]->modelClassName();
-        ob_flush();
 
-        // recorremos todos los documentos
-        $limit = 100;
-        $offset = 0;
-        $orderBy = ['codigo' => 'ASC'];
-        $documents = $models[0]->all([], $orderBy, 0, $limit);
-        while (!empty($documents)) {
+        // leemos el progreso de la ejecución anterior: el modelo y el último documento revisado
+        $index = 0;
+        $lastId = 0;
+        $filePath = Tools::folder('MyFiles', 'Tmp', self::ATTACHED_RELATIONS_PROGRESS_FILE);
+        $progress = file_exists($filePath) ? json_decode(file_get_contents($filePath), true) : null;
+        foreach ($models as $num => $model) {
+            if (is_array($progress) && $model->modelClassName() === ($progress['model'] ?? '')) {
+                $index = $num;
+                $lastId = (int)($progress['lastId'] ?? 0);
+                break;
+            }
+        }
+
+        // recorremos los documentos, por orden de clave primaria, hasta agotar el límite
+        // de esta ejecución o completar una vuelta a todos los modelos
+        $checked = 0;
+        $finished = 0;
+        $start = microtime(true);
+        while ($finished < count($models)) {
+            $model = $models[$index];
+            $where = [Where::gt($model::primaryColumn(), $lastId)];
+            $documents = $model->all($where, [$model::primaryColumn() => 'ASC'], 0, 100);
+            if (empty($documents)) {
+                // modelo terminado, pasamos al siguiente
+                $index = ($index + 1) % count($models);
+                $lastId = 0;
+                ++$finished;
+                continue;
+            }
+
+            echo $model->modelClassName() . ' ';
+            ob_flush();
+
             foreach ($documents as $doc) {
-                $where = [Where::eq('model', $doc->modelClassName())];
-                $where[] = is_numeric($doc->id()) ?
-                    Where::eq('modelid|modelcode', $doc->id()) :
-                    Where::eq('modelcode', $doc->id());
+                $lastId = (int)$doc->id();
+                ++$checked;
 
+                $where = [
+                    Where::eq('model', $doc->modelClassName()),
+                    Where::eq('modelid|modelcode', $doc->id())
+                ];
                 $num = $relationModel->count($where);
                 if ($num == $doc->numdocs) {
                     continue;
@@ -396,13 +509,23 @@ END;
                         '%model%' => $doc->modelClassName(),
                         '%id%' => $doc->id()
                     ]);
-                    break;
                 }
             }
 
-            $offset += $limit;
-            $documents = $models[0]->all([], $orderBy, $offset, $limit);
+            if (
+                $checked >= static::ATTACHED_RELATIONS_MAX_DOCS ||
+                microtime(true) - $start >= static::ATTACHED_RELATIONS_MAX_SECONDS
+            ) {
+                break;
+            }
         }
+
+        // guardamos el progreso para la siguiente ejecución
+        Tools::folderCheckOrCreate(Tools::folder('MyFiles', 'Tmp'));
+        file_put_contents($filePath, json_encode([
+            'model' => $models[$index]->modelClassName(),
+            'lastId' => $lastId
+        ]));
     }
 
     protected function updateFamilies(): void

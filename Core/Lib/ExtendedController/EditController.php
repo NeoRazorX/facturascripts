@@ -52,6 +52,41 @@ abstract class EditController extends PanelController
     }
 
     /**
+     * Comprueba que el usuario puede acceder al registro principal antes de ejecutar la acción.
+     * Las acciones previas se ejecutan antes de loadData() y algunas cargan el registro por su
+     * cuenta, así que no basta con la comprobación de loadData().
+     *
+     * @param string $action
+     */
+    protected function assertActionOwnerData(string $action): void
+    {
+        if ('' === $action || false === $this->permissions->onlyOwnerData) {
+            return;
+        }
+
+        // el registro principal se identifica por code en la url y, si la pestaña activa es
+        // la principal, también por code o por su clave primaria en el formulario
+        $model = $this->getModel();
+        $codes = [$this->request->query('code')];
+        if ($this->active === $this->mainTabName()) {
+            $codes[] = $this->request->input('code');
+            $codes[] = $this->request->input($model->primaryColumn());
+        }
+
+        // en una pestaña secundaria la acción recae sobre registros que cuelgan del principal
+        foreach ($this->secondaryTabMainCodes($model) as $code) {
+            $codes[] = $code;
+        }
+
+        foreach (array_unique(array_filter($codes, fn($code) => null !== $code && '' !== $code)) as $code) {
+            $record = clone $model;
+            if ($record->loadFromCode($code)) {
+                $this->assertOwnerData($record);
+            }
+        }
+    }
+
+    /**
      * Create the view to display.
      */
     protected function createViews()
@@ -125,11 +160,8 @@ abstract class EditController extends PanelController
                 $code = $this->request->query('code', $primaryKey);
                 $view->loadData($code);
 
-                // User can access to data?
-                if (false === $this->checkOwnerData($view->model)) {
-                    $this->setTemplate('Error/AccessDenied');
-                    break;
-                }
+                // el usuario puede acceder a este registro? si no, se interrumpe la petición
+                $this->assertOwnerData($view->model);
 
                 // Data not found?
                 $action = $this->request->input('action', '');
@@ -141,5 +173,41 @@ abstract class EditController extends PanelController
                 $this->title .= ' ' . $view->model->primaryDescription();
                 break;
         }
+    }
+
+    /**
+     * Devuelve los códigos del registro principal a los que afecta una acción lanzada desde
+     * una pestaña secundaria: el que se indica en el formulario y el de cada registro de la
+     * pestaña sobre el que se actúa. La relación es la clave primaria del modelo principal
+     * (por ejemplo, codcliente en las cuentas bancarias de un cliente).
+     *
+     * @param object $model
+     */
+    private function secondaryTabMainCodes($model): array
+    {
+        if ($this->active === $this->mainTabName() || false === $this->hasTab((string)$this->active)) {
+            return [];
+        }
+
+        $column = $model->primaryColumn();
+        $child = $this->views[$this->active]->model;
+        if (empty($child) || false === $child->hasColumn($column)) {
+            return [];
+        }
+
+        // el registro principal al que se quiere asignar
+        $codes = [$this->request->input($column)];
+
+        // el registro principal de cada registro que se va a modificar o eliminar
+        $childCodes = $this->request->request->getArray('codes');
+        $childCodes[] = $this->request->input('code');
+        foreach ($childCodes as $childCode) {
+            $record = clone $child;
+            if (is_scalar($childCode) && '' !== (string)$childCode && $record->loadFromCode($childCode)) {
+                $codes[] = $record->{$column};
+            }
+        }
+
+        return $codes;
     }
 }

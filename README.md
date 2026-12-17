@@ -13,6 +13,7 @@
   <a href="https://opensource.org/licenses/LGPL"><img src="https://img.shields.io/badge/license-LGPL-green.svg?color=2670c9&style=for-the-badge&label=License&logoColor=000000&labelColor=ececec" alt="License: LGPL"></a>
   <a href="https://github.com/NeoRazorX/facturascripts/releases/latest"><img src="https://img.shields.io/github/v/release/NeoRazorX/facturascripts?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release"></a>
   <a href="https://github.com/NeoRazorX/facturascripts/releases"><img src="https://img.shields.io/github/downloads/NeoRazorX/facturascripts/total?style=for-the-badge&logo=github&logoColor=white" alt="Total Downloads"></a>
+  <a href="https://app.codecov.io/gh/NeoRazorX/facturascripts"><img src="https://img.shields.io/codecov/c/github/NeoRazorX/facturascripts/master?style=for-the-badge&logo=codecov&logoColor=white" alt="Code Coverage"></a>
   <a href="https://github.com/NeoRazorX/facturascripts/pulls"><img alt="PRs Welcome" src="https://img.shields.io/badge/PRs_Welcome-brightgreen?style=for-the-badge"></a>
 </p>
 
@@ -121,7 +122,7 @@ We welcome contributions! Please check our [contribution guidelines](https://fac
 
 ### 🔒 Security Vulnerabilities
 
-Please report security vulnerabilities **privately** using GitHub's [Report a vulnerability](https://github.com/FacturaScripts/facturascripts/security/advisories/new) button. Do not open public issues for security matters. See [SECURITY.md](SECURITY.md) for full details.
+Please report security vulnerabilities **privately** using GitHub's [Report a vulnerability](https://github.com/NeoRazorX/facturascripts/security/advisories/new) button. Do not open public issues for security matters. See [SECURITY.md](SECURITY.md) for full details.
 
 ## 🔗 Useful Resources
 
@@ -130,6 +131,10 @@ Please report security vulnerabilities **privately** using GitHub's [Report a vu
 - [📊 Free Accounting for Freelancers](https://facturascripts.com/software-contabilidad)
 - [🖨️ Ticket Printing](https://facturascripts.com/remote-printer)
 - [📹 Old YouTube Course (Spanish)](https://www.youtube.com/watch?v=rGopZA3ErzE&list=PLNxcJ5CWZ8V6nfeVu6vieKI_d8a_ObLfY)
+
+## 🗺️ Data Attribution
+
+- The Spanish postal codes (`Core/Data/Codpais/ESP/codigos_postales.csv`) come from [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and have been adapted to link them to the project's municipalities.
 
 ---
 

@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2024-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2024-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -71,7 +71,7 @@ final class Response
      * Programa una cookie para ser enviada con la respuesta.
      *
      * @param int       $expire   Timestamp de expiración. Si es 0 se usa el TTL configurado en cookies_expire.
-     * @param bool|null $secure   Si es null, se autodetecta a partir de $_SERVER['HTTPS'].
+     * @param bool|null $secure   Si es null, se autodetecta con Request::isSecure().
      * @param string    $sameSite Política SameSite (Lax, Strict o None).
      */
     public function cookie(string $name, ?string $value, int $expire = 0, bool $httpOnly = true, ?bool $secure = null, string $sameSite = 'Lax'): self
@@ -82,7 +82,7 @@ final class Response
 
         // Si no se especifica secure, detectar si estamos en HTTPS
         if ($secure === null) {
-            $secure = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+            $secure = (new Request())->isSecure();
         }
 
         $this->cookies[$name] = [
@@ -160,6 +160,11 @@ final class Response
         }
 
         $this->sendHeaders();
+
+        // descartamos los buffers de salida para no cargar el archivo entero en memoria
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
 
         readfile($real_path);
     }

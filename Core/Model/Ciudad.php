@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2019-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2019-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -23,6 +23,7 @@ use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\Where;
 
 /**
  * Ciudad
@@ -66,6 +67,38 @@ class Ciudad extends ModelClass
 
     /** @var string Nombre del usuario que creó la ciudad. */
     public $nick;
+
+    /**
+     * Devuelve los nombres de las ciudades que contienen el texto indicado, sin repetir.
+     *
+     * @param string $query texto a buscar, de al menos 2 caracteres
+     * @param int $limit número máximo de nombres
+     *
+     * @return string[] primero los nombres que empiezan por el texto y después el resto, por orden alfabético
+     */
+    public static function findNames(string $query, int $limit = 50): array
+    {
+        // los comodines los ponemos nosotros
+        $query = trim(str_replace('%', '', $query));
+        if (mb_strlen($query) < 2 || $limit < 1) {
+            return [];
+        }
+
+        $names = [];
+        $text = mb_strtolower(Tools::noHtml($query), 'UTF8');
+        foreach ([$text . '%', '%' . $text . '%'] as $pattern) {
+            // la misma ciudad puede estar en varias provincias: pedimos más filas y quitamos las repetidas
+            foreach (static::all([Where::like('ciudad', $pattern)], ['ciudad' => 'ASC'], 0, $limit * 2) as $city) {
+                $names[$city->ciudad] = (string)Tools::fixHtml($city->ciudad);
+            }
+
+            if (count($names) >= $limit) {
+                break;
+            }
+        }
+
+        return array_slice(array_values($names), 0, $limit);
+    }
 
     /** @return Provincia|null */
     public function getProvince(): ?Provincia

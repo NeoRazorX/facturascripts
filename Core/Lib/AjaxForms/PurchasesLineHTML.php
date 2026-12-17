@@ -175,7 +175,7 @@ class PurchasesLineHTML
     {
         self::$num++;
         $idlinea = $line->idlinea ?? 'n' . self::$num;
-        return '<div class="container-fluid fs-line"><div class="row g-2 align-items-center border-bottom pb-3 pb-lg-0">'
+        return '<div class="container-fluid fs-line"><div class="row g-2 align-items-end align-items-lg-center border-bottom pb-3 pb-lg-0">'
             . self::renderField($idlinea, $line, $model, 'referencia')
             . self::renderField($idlinea, $line, $model, 'descripcion')
             . self::renderField($idlinea, $line, $model, 'cantidad')
@@ -196,7 +196,7 @@ class PurchasesLineHTML
         $line->dtopor2 = (float)$formData['dtopor2_' . $id];
         $line->descripcion = $formData['descripcion_' . $id];
         $line->excepcioniva = $formData['excepcioniva_' . $id] ?? null;
-        $line->irpf = (float)($formData['irpf_' . $id] ?? '0');
+        $line->setRetention($formData['codretencion_' . $id] ?? null);
         $line->suplido = (bool)($formData['suplido_' . $id] ?? '0');
         $line->pvpunitario = (float)$formData['pvpunitario_' . $id];
 
@@ -225,7 +225,6 @@ class PurchasesLineHTML
             return '<div class="col-sm-2 col-lg-1 order-3">'
                 . '<div class="d-lg-none mt-2 small">' . Tools::trans('quantity') . '</div>'
                 . '<div class="input-group input-group-sm">'
-                . self::cantidadRestante($line, $model)
                 . '<input type="number" class="form-control form-control-sm text-lg-end border-0" value="' . $line->cantidad . '" disabled/>'
                 . '</div>'
                 . '</div>';
@@ -234,9 +233,9 @@ class PurchasesLineHTML
         return '<div class="col-sm-2 col-lg-1 order-3">'
             . '<div class="d-lg-none mt-2 small">' . Tools::trans('quantity') . '</div>'
             . '<div class="input-group input-group-sm">'
-            . self::cantidadRestante($line, $model)
             . '<input type="number" name="cantidad_' . $idlinea . '" value="' . $line->cantidad
             . '" class="form-control form-control-sm text-lg-end border-0 doc-line-qty" onkeyup="return ' . $jsFunc . '(\'recalculate-line\', \'0\', event);"/>'
+            . self::cantidadEstado($line, $model)
             . '</div>'
             . '</div>';
     }

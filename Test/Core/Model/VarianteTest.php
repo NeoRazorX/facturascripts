@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2022-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2022-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -19,10 +19,13 @@
 
 namespace FacturaScripts\Test\Core\Model;
 
+use Closure;
 use FacturaScripts\Core\DataSrc\Impuestos;
 use FacturaScripts\Core\Lib\ProductType;
 use FacturaScripts\Core\Model\Atributo;
+use FacturaScripts\Core\Model\AttachedFile;
 use FacturaScripts\Core\Model\Producto;
+use FacturaScripts\Core\Model\ProductoImagen;
 use FacturaScripts\Core\Model\Variante;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
@@ -31,6 +34,9 @@ use PHPUnit\Framework\TestCase;
 final class VarianteTest extends TestCase
 {
     use LogErrorsTrait;
+
+    /** @var int|null */
+    public static $blockedId;
 
     public function testNotAllowNullValues(): void
     {
@@ -206,6 +212,35 @@ final class VarianteTest extends TestCase
         $this->assertTrue($producto->delete(), 'producto-cant-delete');
     }
 
+    public function testCodeModelSearchIgnoresInvalidFieldCode(): void
+    {
+        $producto = new Producto();
+        $producto->referencia = 'tst-zzqfield-321';
+        $producto->descripcion = 'Producto zzqfield';
+        $this->assertTrue($producto->save(), 'producto-cant-save');
+
+        try {
+            $variante = $producto->getVariants()[0];
+            $search = new Variante();
+
+            // una columna del modelo se usa como código
+            $results = $search->codeModelSearch('zzqfield', 'referencia');
+            $this->assertCount(1, $results);
+            $this->assertSame($variante->referencia, $results[0]->code);
+
+            // cualquier otro valor se sustituye por la clave primaria y no llega al SQL
+            $payload = "referencia AS code, (SELECT nick FROM users LIMIT 1) AS description,"
+                . " v.idatributovalor1, v.idatributovalor2, v.idatributovalor3, v.idatributovalor4"
+                . " FROM variantes v LEFT JOIN productos p ON v.idproducto = p.idproducto WHERE 1=1 -- ";
+            $results = $search->codeModelSearch('zzqfield', $payload);
+            $this->assertCount(1, $results);
+            $this->assertSame((int)$variante->idvariante, (int)$results[0]->code);
+            $this->assertStringContainsString('zzqfield', $results[0]->description);
+        } finally {
+            $this->assertTrue($producto->delete(), 'producto-cant-delete');
+        }
+    }
+
     private function assertFindsVariant(int $id, array $results, string $case): void
     {
         foreach ($results as $row) {
@@ -223,6 +258,61 @@ final class VarianteTest extends TestCase
             $this->assertNotEquals($id, (int)$row->code, 'variant-found-by-' . $case);
         }
         $this->assertTrue(true);
+    }
+
+    public function testDeleteBeforeExtensionKeepsImages(): void
+    {
+        // creamos un producto y le añadimos una variante
+        $product = new Producto();
+        $product->referencia = 'test-variant-images';
+        $product->descripcion = 'Test Product';
+        $this->assertTrue($product->save(), 'product-cant-save');
+        $variant = new Variante();
+        $variant->idproducto = $product->idproducto;
+        $variant->referencia = 'test-variant-images-2';
+        $this->assertTrue($variant->save(), 'variant-cant-save');
+
+        // copiamos una imagen y la guardamos
+        $original = 'xss_img_src_onerror_alert(123).jpeg';
+        $originalPath = FS_FOLDER . '/Test/__files/' . $original;
+        $this->assertTrue(copy($originalPath, FS_FOLDER . '/MyFiles/' . $original), 'File not copied');
+        $file = new AttachedFile();
+        $file->path = $original;
+        $this->assertTrue($file->save(), 'can-not-save-file');
+
+        // añadimos la imagen a la variante
+        $image = new ProductoImagen();
+        $image->idproducto = $product->idproducto;
+        $image->referencia = $variant->referencia;
+        $image->idfile = $file->idfile;
+        $this->assertTrue($image->save(), 'can-not-save-image-variante');
+
+        // añadimos una extensión que impide eliminar esta variante
+        self::$blockedId = $variant->idvariante;
+        Variante::addExtension(new class {
+            public function deleteBefore(): Closure
+            {
+                return function () {
+                    if ($this instanceof Variante && $this->idvariante == VarianteTest::$blockedId) {
+                        return false;
+                    }
+                };
+            }
+        });
+
+        // la variante no se puede eliminar y conserva su imagen
+        $this->assertFalse($variant->delete(), 'variant-should-not-be-deleted');
+        $this->assertTrue($variant->exists(), 'variant-should-exist');
+        $this->assertTrue($image->exists(), 'variant-image-should-not-be-deleted');
+
+        // retiramos el bloqueo
+        self::$blockedId = null;
+
+        // eliminamos
+        $this->assertTrue($variant->delete(), 'variant-cant-delete');
+        $this->assertFalse($image->exists(), 'variant-image-not-deleted');
+        $this->assertTrue($product->delete(), 'product-cant-delete');
+        $this->assertTrue($file->delete(), 'can-not-delete-file');
     }
 
     protected function tearDown(): void

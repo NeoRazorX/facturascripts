@@ -34,6 +34,8 @@ use FacturaScripts\Dinamic\Lib\MultiRequestProtection;
 use FacturaScripts\Dinamic\Model\Empresa;
 use FacturaScripts\Dinamic\Model\User;
 
+// Permite que las extensiones de plugins añadan propiedades al controlador sin avisos en PHP 8.2+
+#[\AllowDynamicProperties]
 abstract class Controller implements ControllerInterface
 {
     /** @var string */
@@ -160,7 +162,7 @@ abstract class Controller implements ControllerInterface
         AssetManager::clear();
         AssetManager::setAssetsForPage($this->className);
 
-        $this->checkPhpVersion(8.1);
+        $this->checkPhpVersion(8.2);
     }
 
     public function url(): string

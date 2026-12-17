@@ -27,7 +27,7 @@ use FacturaScripts\Core\Base\DataBase\DataBaseWhere;
  * Query builder fluido para construir y ejecutar consultas SQL contra la base de datos.
  *
  * Ofrece una API encadenable al estilo de Laravel/Eloquent: se parte de `DbQuery::table('tabla')`
- * y se van añadiendo cláusulas (`select`, `where*`, `orderBy`, `groupBy`, `limit`, ...) hasta
+ * y se van añadiendo cláusulas (`select`, `join`, `where*`, `orderBy`, `groupBy`, `limit`, ...) hasta
  * ejecutar la consulta con un método terminal (`get`, `first`, `count`, `sum`, `delete`,
  * `insert`, `update`, etc.). Internamente comparte una conexión perezosa singleton (`self::db()`).
  *
@@ -63,6 +63,9 @@ final class DbQuery
 
     /** @var array Lista de fragmentos `campo ASC|DESC` ya construidos para el ORDER BY. */
     public $orderBy = [];
+
+    /** @var array Lista de uniones estructuradas pendientes de añadir a la consulta. */
+    private $joins = [];
 
     /** @var string Nombre de la tabla destino, sin escapar. */
     private $table;
@@ -122,10 +125,10 @@ final class DbQuery
     {
         $this->fields = 'AVG(' . self::db()->escapeColumn($field) . ') as _avg';
 
-        $row = $this->first();
+        $avg = $this->first()['_avg'] ?? 0;
         return is_null($decimals) ?
-            (float)$row['_avg'] :
-            round((float)$row['_avg'], $decimals);
+            (float)$avg :
+            round((float)$avg, $decimals);
     }
 
     /** Devuelve la media de `$field` agrupada por `$groupByKey`, en formato `clave => media`. */
@@ -293,6 +296,32 @@ final class DbQuery
         return null;
     }
 
+    /** Añade un INNER JOIN al SELECT entre dos columnas completamente cualificadas. */
+    public function join(string $table, string $leftColumn, string $rightColumn): self
+    {
+        $this->joins[] = [
+            'type' => 'INNER',
+            'table' => $table,
+            'left' => $leftColumn,
+            'right' => $rightColumn,
+        ];
+
+        return $this;
+    }
+
+    /** Añade un LEFT JOIN al SELECT entre dos columnas completamente cualificadas. */
+    public function leftJoin(string $table, string $leftColumn, string $rightColumn): self
+    {
+        $this->joins[] = [
+            'type' => 'LEFT',
+            'table' => $table,
+            'left' => $leftColumn,
+            'right' => $rightColumn,
+        ];
+
+        return $this;
+    }
+
     /** Establece el LIMIT de la consulta; 0 significa sin límite. */
     public function limit(int $limit): self
     {
@@ -310,11 +339,11 @@ final class DbQuery
             round((float)$max, $decimals);
     }
 
-    /** Devuelve el valor MAX de `$field` como string, útil para columnas no numéricas (fechas, textos). */
+    /** Devuelve el valor MAX de `$field` como string, útil para columnas no numéricas (fechas, textos). Sin filas devuelve ''. */
     public function maxString(string $field): string
     {
         $this->fields = 'MAX(' . self::db()->escapeColumn($field) . ') as _max';
-        return $this->first()['_max'];
+        return (string)($this->first()['_max'] ?? '');
     }
 
     /** Devuelve el MAX de `$field` agrupado por `$groupByKey`, en formato `clave => max`. */
@@ -334,11 +363,11 @@ final class DbQuery
             round((float)$min, $decimals);
     }
 
-    /** Devuelve el valor MIN de `$field` como string, útil para columnas no numéricas. */
+    /** Devuelve el valor MIN de `$field` como string, útil para columnas no numéricas. Sin filas devuelve ''. */
     public function minString(string $field): string
     {
         $this->fields = 'MIN(' . self::db()->escapeColumn($field) . ') as _min';
-        return $this->first()['_min'];
+        return (string)($this->first()['_min'] ?? '');
     }
 
     /** Devuelve el MIN de `$field` agrupado por `$groupByKey`, en formato `clave => min`. */
@@ -482,6 +511,12 @@ final class DbQuery
     {
         $sql = 'SELECT ' . $this->fields . ' FROM ' . self::db()->escapeColumn($this->table);
 
+        foreach ($this->joins as $join) {
+            $sql .= ' ' . $join['type'] . ' JOIN ' . self::db()->escapeColumn($join['table'])
+                . ' ON ' . self::db()->escapeColumn($join['left'])
+                . ' = ' . self::db()->escapeColumn($join['right']);
+        }
+
         if (!empty($this->where)) {
             $sql .= Where::multiSqlLegacy($this->where);
         }
@@ -506,10 +541,10 @@ final class DbQuery
     {
         $this->fields = 'SUM(' . self::db()->escapeColumn($field) . ') as _sum';
 
-        $row = $this->first();
+        $sum = $this->first()['_sum'] ?? 0;
         return is_null($decimals) ?
-            (float)$row['_sum'] :
-            round((float)$row['_sum'], $decimals);
+            (float)$sum :
+            round((float)$sum, $decimals);
     }
 
     /** Devuelve la suma de `$field` agrupada por `$groupByKey`, en formato `clave => suma`. */

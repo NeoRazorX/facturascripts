@@ -45,6 +45,7 @@ class EditAsiento extends PanelController
     use LogAuditTrait;
 
     const MAIN_VIEW_NAME = 'main';
+
     const MAIN_VIEW_TEMPLATE = 'Tab/AccountingEntry';
 
     /** @var array */
@@ -118,13 +119,54 @@ class EditAsiento extends PanelController
      */
     private function applyMainFormData(Asiento &$model, array &$lines, bool $applyModal = false): void
     {
-        $formData = json_decode($this->request->input('data'), true);
+        // si la petición llega sin datos (o no son válidos), no hay nada que aplicar
+        $formData = json_decode((string)$this->request->input('data', ''), true);
+        if (false === is_array($formData)) {
+            return;
+        }
+
         AccountingHeaderHTML::apply($model, $formData);
         AccountingFooterHTML::apply($model, $formData);
         AccountingLineHTML::apply($model, $lines, $formData);
         if ($applyModal) {
             AccountingModalHTML::apply($model, $formData);
         }
+    }
+
+    /**
+     * Crea una subcuenta desde el buscador de subcuentas y la añade como nueva línea del asiento.
+     */
+    protected function createSubaccountAction(): bool
+    {
+        $this->setTemplate(false);
+        $model = $this->getModel();
+        if (false === AccountingModalHTML::canCreateSubaccount($model, $this->user)) {
+            Tools::log()->warning('not-allowed-modify');
+            return $this->sendCreateSubaccountResponse($model);
+        } elseif (false === $this->validateFormToken()) {
+            return $this->sendCreateSubaccountResponse($model);
+        }
+
+        $formData = json_decode((string)$this->request->input('data', ''), true);
+        if (false === is_array($formData)) {
+            Tools::log()->warning('invalid-request');
+            return $this->sendCreateSubaccountResponse($model);
+        }
+
+        // aplicamos primero la cabecera para crear la subcuenta en el ejercicio de la fecha del asiento
+        $lines = $model->getLines();
+        AccountingHeaderHTML::apply($model, $formData);
+        $subaccount = AccountingModalHTML::createSubaccount($model, $formData);
+        if (null === $subaccount) {
+            return $this->sendCreateSubaccountResponse($model);
+        }
+
+        // añadimos la nueva subcuenta como una línea más del asiento
+        $formData['action'] = 'new-line';
+        $formData['new_subaccount'] = $subaccount->codsubcuenta;
+        AccountingFooterHTML::apply($model, $formData);
+        AccountingLineHTML::apply($model, $lines, $formData);
+        return $this->sendCreateSubaccountResponse($model, $lines);
     }
 
     /**
@@ -159,6 +201,11 @@ class EditAsiento extends PanelController
         AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
         AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
         AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetAutocomplete.js');
+
+        // cargamos los assets de los mods
+        AccountingHeaderHTML::assets();
+        AccountingLineHTML::assets();
+        AccountingFooterHTML::assets();
     }
 
     /**
@@ -197,6 +244,9 @@ class EditAsiento extends PanelController
         switch ($action) {
             case 'add-file':
                 return $this->addFileAction();
+
+            case 'create-subaccount':
+                return $this->createSubaccountAction();
 
             case 'delete-file':
                 return $this->deleteFileAction();
@@ -361,6 +411,8 @@ class EditAsiento extends PanelController
         if (false === $this->permissions->allowUpdate) {
             Tools::log()->warning('not-allowed-modify');
             return $this->sendJsonError();
+        } elseif (false === $this->validateFormToken()) {
+            return $this->sendJsonError();
         }
 
         $this->dataBase->beginTransaction();
@@ -393,9 +445,31 @@ class EditAsiento extends PanelController
         return false;
     }
 
+    /**
+     * @param Asiento $model
+     * @param Partida[]|null $lines las líneas a pintar, o null si no se ha creado la subcuenta
+     */
+    protected function sendCreateSubaccountResponse(Asiento $model, ?array $lines = null): bool
+    {
+        $this->response->json([
+            'header' => null === $lines ? '' : AccountingHeaderHTML::render($model),
+            'lines' => null === $lines ? '' : AccountingLineHTML::render($lines, $model),
+            'footer' => null === $lines ? '' : AccountingFooterHTML::render($model),
+            'list' => '',
+            'messages' => Tools::log()::read('master', $this->logLevels),
+            'multireqtoken' => $this->multiRequestProtection->newToken(),
+            'subaccountCreated' => null !== $lines,
+        ]);
+        return false;
+    }
+
     protected function sendJsonError(): bool
     {
-        $this->response->json(['ok' => false, 'messages' => Tools::log()::read('master', $this->logLevels)]);
+        $this->response->json([
+            'ok' => false,
+            'messages' => Tools::log()::read('master', $this->logLevels),
+            'multireqtoken' => $this->multiRequestProtection->newToken()
+        ]);
         return false;
     }
 

@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -21,6 +21,7 @@ namespace FacturaScripts\Core\Lib\ExtendedController;
 
 use FacturaScripts\Core\Base\DataBase\DataBaseWhere;
 use FacturaScripts\Core\Request;
+use FacturaScripts\Core\Tools;
 use FacturaScripts\Dinamic\Lib\ExportManager;
 
 /**
@@ -54,9 +55,9 @@ class EditView extends BaseView
      * @param DataBaseWhere[] $where
      * @param array $order
      * @param int $offset
-     * @param int $limit
+     * @param int $limit Si es negativo se usa el límite de los ajustes; 0 significa sin límite.
      */
-    public function loadData($code = '', $where = [], $order = [], $offset = 0, $limit = FS_ITEM_LIMIT)
+    public function loadData($code = '', $where = [], $order = [], $offset = 0, $limit = -1)
     {
         if ($this->newCode !== null) {
             $code = $this->newCode;
@@ -87,8 +88,9 @@ class EditView extends BaseView
             case 'load':
                 $exclude = ['action', 'code', 'option', 'return'];
                 foreach ($request->query->all() as $key => $value) {
-                    if (false === in_array($key, $exclude)) {
-                        $this->model->{$key} = $value;
+                    // los valores de la URL se muestran sin guardar, así que se limpian como en test()
+                    if (false === in_array($key, $exclude) && is_scalar($value)) {
+                        $this->model->{$key} = Tools::noHtml((string)$value);
                     }
                 }
                 break;
