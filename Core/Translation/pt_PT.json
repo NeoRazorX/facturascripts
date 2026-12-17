@@ -2210,6 +2210,7 @@
     "wizard-plugins": "O assistente de plugins",
     "work": "Trabalho",
     "work-certification": "Certificação",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Eventos de trabalho",
     "working-hours": "Horário de trabalho",
     "works": "Trabalhos",

@@ -2210,6 +2210,7 @@
     "wizard-plugins": "Een plugin is een aanvulling die nieuwe functionaliteiten toevoegt. Selecteer de plugins die je onmiddellijk wilt activeren, of doe dit later via het configuratiescherm.",
     "work": "Werk",
     "work-certification": "Certificering",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Werkgebeurtenissen",
     "working-hours": "Werkuren",
     "works": "Werkzaamheden",

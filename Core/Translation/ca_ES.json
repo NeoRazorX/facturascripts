@@ -2210,6 +2210,7 @@
     "wizard-plugins": "Un plugin és un complement que afegeix noves funcionalitats. Selecciona els plugins que vulguis activar immediatament, o fes-ho més tard des del panell de control.",
     "work": "Treball",
     "work-certification": "Certificació",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Esdeveniments de treball",
     "working-hours": "Horari de treball",
     "works": "Feines",

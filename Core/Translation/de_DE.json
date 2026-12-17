@@ -2210,6 +2210,7 @@
     "wizard-plugins": "Ein Plugin ist eine Ergänzung, die neue Funktionalitäten hinzufügt. Wählen Sie die Plugins aus, die Sie sofort aktivieren möchten, oder tun Sie dies später über die Systemsteuerung.",
     "work": "Arbeit",
     "work-certification": "Zertifizierung",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Arbeitsevents",
     "working-hours": "Arbeitszeit",
     "works": "Arbeiten",

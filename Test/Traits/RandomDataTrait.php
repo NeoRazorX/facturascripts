@@ -159,10 +159,12 @@ trait RandomDataTrait
 
     protected function getRandomProduct(): Producto
     {
-        $num = mt_rand(1, 99999);
+        // sufijo aleatorio amplio: la referencia es única y un rango corto acaba chocando
+        // con otros productos del mismo test o con restos de ejecuciones anteriores
+        $code = bin2hex(random_bytes(6));
         $product = new Producto();
-        $product->referencia = 'test' . $num;
-        $product->descripcion = 'Test Product ' . $num;
+        $product->referencia = 'test' . $code;
+        $product->descripcion = 'Test Product ' . $code;
 
         return $product;
     }

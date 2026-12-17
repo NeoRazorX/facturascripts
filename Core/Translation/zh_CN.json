@@ -2210,6 +2210,7 @@
     "wizard-plugins": "插件是用于添加新功能的扩展组件。选择要立即启用的插件，或稍后在控制面板中启用。",
     "work": "工作",
     "work-certification": "工程认证",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "工作事件",
     "working-hours": "工作时间",
     "works": "工作",

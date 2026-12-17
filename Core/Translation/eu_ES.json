@@ -2210,6 +2210,7 @@
     "wizard-plugins": "Plugin bat funtzionalitate berriak gehitzen dituen osagarri bat da. Aukeratu berehala aktibatu nahi dituzun pluginak edo egin ezazu beranduago kontrol paneletik.",
     "work": "Lana",
     "work-certification": "Ziurtagiria",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Lan ekitaldiak",
     "working-hours": "Lan orduak",
     "works": "Lanak",

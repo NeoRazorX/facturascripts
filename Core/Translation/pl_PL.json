@@ -2210,6 +2210,7 @@
     "wizard-plugins": "Wtyczka to dodatek, który dodaje nowe funkcjonalności. Wybierz wtyczki, które chcesz aktywować od razu, lub zrób to później z panelu sterowania.",
     "work": "Praca",
     "work-certification": "Certyfikacja",
+    "work-event-discarded": "El evento de trabajo %event% (%id%, valor %value%) se ha descartado tras %attempts% intentos sin llegar a terminar.",
     "work-events": "Wydarzenia pracy",
     "working-hours": "Godziny pracy",
     "works": "Prace",
