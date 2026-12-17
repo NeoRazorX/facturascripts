@@ -167,7 +167,7 @@ final class ApiSmokeTest extends TestCase
             foreach (['03', '3.0', '+3', '3e0', '3%20'] as $version) {
                 foreach (['', '/productoimagenes', '/attachedfiles'] as $resource) {
                     $badUrl = 'http://127.0.0.1:' . $port . '/api/' . $version . $resource;
-                    $badRequest = Http::get($badUrl)->setToken($apiKey->apikey)->setTimeout(2);
+                    $badRequest = $this->getWithRetry($badUrl, $apiKey->apikey);
                     $this->assertSame(Response::HTTP_BAD_REQUEST, $badRequest->status(), $badUrl);
                 }
             }
@@ -180,9 +180,7 @@ final class ApiSmokeTest extends TestCase
 
             // los mensajes del canal api identifican la API key que hizo la petición
             $missingUri = '/api/3/divisas/' . Tools::randomString(8);
-            $missingRequest = Http::get('http://127.0.0.1:' . $port . $missingUri)
-                ->setToken($apiKey->apikey)
-                ->setTimeout(2);
+            $missingRequest = $this->getWithRetry('http://127.0.0.1:' . $port . $missingUri, $apiKey->apikey);
             $this->assertSame(Response::HTTP_NOT_FOUND, $missingRequest->status(), $missingRequest->body());
             $logWhere = [
                 Where::eq('channel', 'api'),
@@ -261,6 +259,25 @@ final class ApiSmokeTest extends TestCase
         }
 
         return $output;
+    }
+
+    /**
+     * Hace una petición GET y la repite si el servidor de pruebas no llega a responder (estado 0),
+     * algo que ocurre de forma esporádica en máquinas lentas como las de integración continua.
+     */
+    private function getWithRetry(string $url, string $token): Http
+    {
+        $request = null;
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $request = Http::get($url)->setToken($token)->setTimeout(5);
+            if ($request->status() !== 0) {
+                break;
+            }
+
+            usleep(200000);
+        }
+
+        return $request;
     }
 
     private function startServer(int $port, array &$pipes, string $router = FS_FOLDER . '/index.php')
