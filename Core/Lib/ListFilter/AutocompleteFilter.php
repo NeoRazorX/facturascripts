@@ -128,7 +128,7 @@ class AutocompleteFilter extends BaseFilter
         $route = Tools::config('route');
         AssetManager::addCss($route . '/node_modules/jquery-ui-dist/jquery-ui.min.css', 2);
         AssetManager::addJs($route . '/node_modules/jquery-ui-dist/jquery-ui.min.js', 2);
-        AssetManager::addJs($route . '/Dinamic/Assets/JS/ListFilterAutocomplete.js?v=2');
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/ListFilterAutocomplete.js?v=3');
     }
 
     /**
