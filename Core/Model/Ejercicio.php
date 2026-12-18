@@ -36,8 +36,9 @@ class Ejercicio extends ModelClass
 {
     use ModelTrait;
 
-    const EXERCISE_STATUS_OPEN = 'ABIERTO';
     const EXERCISE_STATUS_CLOSED = 'CERRADO';
+
+    const EXERCISE_STATUS_OPEN = 'ABIERTO';
 
     /** Clave primaria. Varchar(4). */
     public $codejercicio;
@@ -51,14 +52,14 @@ class Ejercicio extends ModelClass
     /** Fecha de inicio del ejercicio. */
     public $fechainicio;
 
+    /** ID del asiento de apertura. */
+    public $idasientoapertura;
+
     /** ID del asiento de cierre. */
     public $idasientocierre;
 
     /** ID del asiento de pérdidas y ganancias. */
     public $idasientopyg;
-
-    /** ID del asiento de apertura. */
-    public $idasientoapertura;
 
     /** Clave ajena de la tabla Empresas. */
     public $idempresa;
@@ -115,6 +116,15 @@ class Ejercicio extends ModelClass
         return Subcuenta::count($where) > 0;
     }
 
+    /** Comprueba si la fecha indicada está dentro del periodo del ejercicio. */
+    public function inRange(string $dateToCheck): bool
+    {
+        $start = strtotime($this->fechainicio);
+        $end = strtotime($this->fechafin);
+        $date = strtotime($dateToCheck);
+        return $date >= $start && $date <= $end;
+    }
+
     public function install(): string
     {
         // dependencias necesarias
@@ -127,15 +137,6 @@ class Ejercicio extends ModelClass
         return 'INSERT INTO ' . static::tableName()
             . ' (codejercicio,nombre,fechainicio,fechafin,estado,longsubcuenta,idempresa)'
             . ' VALUES (' . $code . ',' . $year . ',' . $start . ',' . $end . ',' . $state . ',10,1);';
-    }
-
-    /** Comprueba si la fecha indicada está dentro del periodo del ejercicio. */
-    public function inRange(string $dateToCheck): bool
-    {
-        $start = strtotime($this->fechainicio);
-        $end = strtotime($this->fechafin);
-        $date = strtotime($dateToCheck);
-        return $date >= $start && $date <= $end;
     }
 
     /** Devuelve true si el ejercicio está abierto. */
@@ -262,8 +263,12 @@ class Ejercicio extends ModelClass
         if ($this->exists()) {
             $this->codejercicio = '00' . $year2;
         }
-        if ($this->exists()) {
-            $this->codejercicio = sprintf('%04s', '0' . $this->idempresa . $year2);
+
+        // 0+idempresa+yy solo si cabe en los 4 caracteres de codejercicio (idempresa de una cifra): con dos o más
+        // cifras saldría un código de 5 o más caracteres que no se puede guardar
+        $codeCompany = sprintf('%04s', '0' . $this->idempresa . $year2);
+        if ($this->exists() && strlen($codeCompany) <= 4) {
+            $this->codejercicio = $codeCompany;
         }
         if ($this->exists()) {
             for ($num = 1; $num < 10000; $num++) {
