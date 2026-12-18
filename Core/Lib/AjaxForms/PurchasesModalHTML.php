@@ -289,6 +289,16 @@ class PurchasesModalHTML
         return htmlspecialchars($decoded, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    /**
+     * Additional conditions for products (p) and variants (v), applied before sorting and limiting.
+     *
+     * @return Where[]
+     */
+    protected static function productFilters(): array
+    {
+        return [];
+    }
+
     protected static function getProducts(): array
     {
         $dataBase = new DataBase();
@@ -306,6 +316,11 @@ class PurchasesModalHTML
             . ' AND pp.codproveedor = ' . $dataBase->var2str(self::$codproveedor)
             . ' AND pp.coddivisa = ' . $dataBase->var2str(self::$coddivisa)
             . ' WHERE p.secompra = true AND p.bloqueado = false';
+
+        $filters = static::productFilters();
+        if ($filters) {
+            $sql .= ' AND (' . Where::multiSql($filters) . ')';
+        }
 
         if (self::$codfabricante) {
             $sql .= ' AND p.codfabricante = ' . $dataBase->var2str(self::$codfabricante);

@@ -34,6 +34,7 @@ use FacturaScripts\Core\Model\User;
 use FacturaScripts\Core\Model\Variante;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\Where;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use FacturaScripts\Test\Traits\RandomDataTrait;
@@ -126,6 +127,21 @@ final class SalesModalHTMLTest extends TestCase
         // con «vendido anteriormente» se añade la columna del último precio
         $html = $this->findProducts('no-existe-' . mt_rand(1, 99999), true);
         $this->assertStringContainsString('<td colspan="5">', $html);
+    }
+
+    public function testProductFiltersApplyToTheModalQuery(): void
+    {
+        $modal = new class extends SalesModalHTML {
+            protected static function productFilters(): array
+            {
+                return [Where::eq('v.idvariante', -1)];
+            }
+        };
+
+        $row = 'data-reference="' . $this->product->referencia . '"';
+        $html = $this->findProducts($this->product->referencia, false);
+        $this->assertStringContainsString($row, $html);
+        $this->assertStringNotContainsString($row, $modal::renderProductList());
     }
 
     public function testFindByAttributeValue(): void

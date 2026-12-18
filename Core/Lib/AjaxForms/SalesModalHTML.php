@@ -298,6 +298,16 @@ class SalesModalHTML
         return htmlspecialchars($decoded, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    /**
+     * Additional conditions for products (p) and variants (v), applied before sorting and limiting.
+     *
+     * @return Where[]
+     */
+    protected static function productFilters(): array
+    {
+        return [];
+    }
+
     protected static function getProducts(): array
     {
         $dataBase = new DataBase();
@@ -311,6 +321,11 @@ class SalesModalHTML
             . ' LEFT JOIN productos p ON v.idproducto = p.idproducto'
             . ' LEFT JOIN stocks s ON v.referencia = s.referencia AND s.codalmacen = ' . $dataBase->var2str(self::$codalmacen)
             . ' WHERE p.sevende = true AND p.bloqueado = false';
+
+        $filters = static::productFilters();
+        if ($filters) {
+            $sql .= ' AND (' . Where::multiSql($filters) . ')';
+        }
 
         if (self::$codfabricante) {
             $sql .= ' AND p.codfabricante = ' . $dataBase->var2str(self::$codfabricante);
