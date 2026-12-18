@@ -27,6 +27,7 @@
 "010801";"Fianza y depositos";
 "010802";"Edesur";
 "010803";"Local";
+"010804";"Impuestos retenidos por terceros";
 "02";"Pasivos";
 "0201";"Pasivos Corrientes";
 "020101";"Sobregiro Bancario";"GTORF"
@@ -73,6 +74,8 @@
 "07";"Finanzas";
 "0701";"Tesoreria";
 "070101";"Caja";"CAJA"
+"01040001";"ISR retenido por clientes";
+"01080401";"ITBIS retenido por clientes";
 "02010401";"ITBIS";"IVAREP"
 "02010601";"ARS";
 "02010602";"ITBIS";
@@ -80,6 +83,8 @@
 "02010604";"Infotep";
 "02010605";"Regalia pascual";
 "02010606";"Sueldos acumulados por pagar";
+"02010608";"Retención ITBIS a terceros por pagar";
+"02010609";"Retención ISR a terceros por pagar";
 "03010201";"Subcuenta de Pérdidas y Ganancias";
 "04010101";"Mercaderias propias";
 "05010101";"Bienes";
