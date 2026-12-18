@@ -320,6 +320,7 @@ class Cliente extends ModelClass
         $this->nombre = Tools::noHtml($this->nombre);
         $this->observaciones = Tools::noHtml($this->observaciones) ?? '';
         $this->razonsocial = Tools::noHtml($this->razonsocial);
+        $this->regimeniva = Tools::noHtml($this->regimeniva);
         $this->web = Tools::noHtml($this->web);
 
         if (!empty($this->codcliente) && 1 !== preg_match('/^[A-Z0-9_\+\.\-]{1,10}$/i', $this->codcliente)) {

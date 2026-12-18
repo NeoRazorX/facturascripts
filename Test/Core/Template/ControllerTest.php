@@ -21,11 +21,55 @@ namespace FacturaScripts\Test\Core\Template;
 
 use FacturaScripts\Core\Base\Controller as LegacyController;
 use FacturaScripts\Core\Controller\Dashboard;
+use FacturaScripts\Core\Lib\MultiRequestProtection;
 use FacturaScripts\Core\Template\Controller;
+use FacturaScripts\Test\Traits\RandomDataTrait;
 use PHPUnit\Framework\TestCase;
 
 final class ControllerTest extends TestCase
 {
+    use RandomDataTrait;
+
+    public function testAuthAddsNickToTokenSeed(): void
+    {
+        $user = $this->getRandomUser();
+        $user->setPassword('test-password-' . bin2hex(random_bytes(4)));
+        $user->newLogkey('127.0.0.1', 'phpunit');
+        $this->assertTrue($user->save());
+
+        $previousCookies = $_COOKIE;
+        $_COOKIE = ['fsNick' => $user->nick, 'fsLogkey' => $user->logkey];
+        $protection = new MultiRequestProtection();
+        $protection->clearSeed();
+
+        try {
+            $controller = new class ('TestController') extends Controller {
+                public function run(): void
+                {
+                }
+
+                public function testAuth(): bool
+                {
+                    return $this->auth();
+                }
+            };
+            $this->assertTrue($controller->testAuth());
+
+            // el token que pinta la página (por ejemplo, el del enlace de cerrar sesión del menú)
+            $token = $protection->newToken();
+
+            // debe ser válido con el nick como semilla, que es como lo comprueba el cierre de sesión
+            $protection->clearSeed();
+            $this->assertFalse($protection->validate($token));
+            $protection->addSeed($user->nick);
+            $this->assertTrue($protection->validate($token));
+        } finally {
+            $_COOKIE = $previousCookies;
+            $protection->clearSeed();
+            $user->delete();
+        }
+    }
+
     public function testExtensionCanAddDynamicPropertyToTemplateController(): void
     {
         $controller = new class ('TestController') extends Controller {

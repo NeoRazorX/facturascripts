@@ -255,6 +255,49 @@ final class ReciboClienteTest extends TestCase
         $this->assertTrue($payMethod->delete(), 'can-not-delete-forma-pago');
     }
 
+    public function testCustomerPaymentDaysExpiration(): void
+    {
+        // creamos un cliente con día de pago 25
+        $customer = $this->getRandomCustomer();
+        $customer->diaspago = '25';
+        $this->assertTrue($customer->save(), 'cant-create-customer');
+
+        $receipt = new ReciboCliente();
+        $receipt->codcliente = $customer->codcliente;
+
+        // el vencimiento cae en el propio día de pago
+        $receipt->setExpiration('25-12-2026');
+        $this->assertEquals('25-12-2026', $receipt->vencimiento);
+
+        // el vencimiento cae un día después, en un mes de 31 días: pasa al 25 del mes siguiente
+        $receipt->setExpiration('26-12-2026');
+        $this->assertEquals('25-01-2027', $receipt->vencimiento);
+
+        // día de pago 30: en febrero se usa el último día del mes
+        $customer->diaspago = '30';
+        $this->assertTrue($customer->save(), 'cant-update-customer');
+        $receipt->setExpiration('31-01-2027');
+        $this->assertEquals('28-02-2027', $receipt->vencimiento);
+        $receipt->setExpiration('10-02-2028');
+        $this->assertEquals('29-02-2028', $receipt->vencimiento);
+
+        // varios días de pago: se elige el más próximo
+        $customer->diaspago = '10,25';
+        $this->assertTrue($customer->save(), 'cant-update-customer');
+        $receipt->setExpiration('26-12-2026');
+        $this->assertEquals('10-01-2027', $receipt->vencimiento);
+
+        // sin días de pago, la fecha no cambia
+        $customer->diaspago = '';
+        $this->assertTrue($customer->save(), 'cant-update-customer');
+        $receipt->setExpiration('26-12-2026');
+        $this->assertEquals('26-12-2026', $receipt->vencimiento);
+
+        // eliminamos
+        $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($customer->delete(), 'can-not-delete-customer');
+    }
+
     public function testReceiptWithNullPaid(): void
     {
         // creamos una factura

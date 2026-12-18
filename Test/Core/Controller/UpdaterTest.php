@@ -22,11 +22,14 @@ namespace FacturaScripts\Test\Core\Controller;
 use FacturaScripts\Core\Controller\Updater;
 use FacturaScripts\Core\Internal\Forja;
 use FacturaScripts\Core\Internal\Plugin;
+use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Kernel;
+use FacturaScripts\Core\Request;
 use FacturaScripts\Core\Tools;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use ReflectionProperty;
+use ZipArchive;
 
 final class UpdaterTest extends TestCase
 {
@@ -68,6 +71,37 @@ final class UpdaterTest extends TestCase
         $this->assertFileExists(Tools::folder('Dinamic', 'Model', 'Empresa.php'));
     }
 
+    public function testPostUpdateNeedsTokenUnlessCoreWasUpdated(): void
+    {
+        $versionFile = Tools::folder('MyFiles', Updater::DEPLOYED_VERSION_FILE);
+        $backup = file_exists($versionFile) ? file_get_contents($versionFile) : null;
+
+        try {
+            // sin versión desplegada, o con una anterior, se acaba de actualizar el núcleo:
+            // la redirección la generó la versión anterior, sin token
+            if (file_exists($versionFile)) {
+                unlink($versionFile);
+            }
+            $this->assertTrue($this->canPostUpdate([]));
+            file_put_contents($versionFile, (string)(Kernel::version() - 1));
+            $this->assertTrue($this->canPostUpdate([]));
+
+            // con la versión actual ya desplegada, se exige el token del formulario
+            file_put_contents($versionFile, (string)Kernel::version());
+            $this->assertFalse($this->canPostUpdate([]));
+            $this->assertFalse($this->canPostUpdate(['multireqtoken' => 'invalid']));
+            $this->assertFalse($this->canPostUpdate(['maintenance' => 'invalid']));
+            $this->assertTrue($this->canPostUpdate([], true));
+        } finally {
+            if (null === $backup) {
+                unlink($versionFile);
+            } else {
+                file_put_contents($versionFile, $backup);
+            }
+            MiniLog::clear();
+        }
+    }
+
     public function testObsoletePluginIsNotUpdated(): void
     {
         // sin lista pública de plugins, el id se toma de la lista de builds
@@ -90,6 +124,47 @@ final class UpdaterTest extends TestCase
         // una vez marcado como obsoleto, ya no se ofrece la actualización
         Forja::$builds[0]['obsolete'] = true;
         $this->assertSame([], $method->invoke(null, $plugin));
+    }
+
+    public function testDownloadedPluginUpdateWarnsMissingDependencies(): void
+    {
+        $this->setForjaPluginList([]);
+        Forja::$builds = [[
+            'project' => 999999,
+            'idplugin' => 999999,
+            'name' => 'UpdaterTestPlugin',
+            'obsolete' => false,
+            'replacement' => '',
+            'builds' => [$this->build(2.0, null)],
+        ]];
+
+        $plugin = new Plugin(['name' => 'UpdaterTestPlugin']);
+        $plugin->version = 1.0;
+        $method = new ReflectionMethod(Updater::class, 'getUpdateItemsPlugin');
+
+        // sin descargar la actualización no hay avisos
+        $zipPath = Tools::folder('update-999999.zip');
+        $this->assertFileDoesNotExist($zipPath);
+        $item = $method->invoke(null, $plugin);
+        $this->assertFalse($item['downloaded']);
+        $this->assertSame([], $item['warnings']);
+
+        try {
+            // descargada una versión que requiere un plugin y una extensión que no tenemos, se avisa de ambos
+            $this->buildUpdateZip($zipPath, "require = 'UpdaterMissingPlugin'\nrequire_php = 'yolo'\n");
+            $item = $method->invoke(null, $plugin);
+            $this->assertTrue($item['downloaded']);
+            $this->assertSame([
+                Tools::trans('plugin-needed', ['%pluginName%' => 'UpdaterMissingPlugin']),
+                Tools::trans('php-extension-needed', ['%extension%' => 'yolo']),
+            ], $item['warnings']);
+
+            // si la versión descargada no requiere nada que falte, no hay avisos
+            $this->buildUpdateZip($zipPath, "require_php = 'json'\n");
+            $this->assertSame([], $method->invoke(null, $plugin)['warnings']);
+        } finally {
+            unlink($zipPath);
+        }
     }
 
     public function testUpdateRootFilesSeparatesRestoreFileTime(): void
@@ -132,6 +207,31 @@ final class UpdaterTest extends TestCase
             'maxcore' => null,
             'min_php' => $minPhp,
         ];
+    }
+
+    private function buildUpdateZip(string $zipPath, string $extraIni): void
+    {
+        $zip = new ZipArchive();
+        $zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $zip->addFromString(
+            'UpdaterTestPlugin/facturascripts.ini',
+            "name = 'UpdaterTestPlugin'\nversion = 2\nmin_version = 2025\n" . $extraIni
+        );
+        $zip->close();
+    }
+
+    private function canPostUpdate(array $query, bool $withToken = false): bool
+    {
+        $controller = new Updater('Updater');
+        if ($withToken) {
+            $query['multireqtoken'] = $controller->multiRequestProtection->newToken();
+        }
+        $controller->request = new Request(['query' => $query]);
+
+        $method = new ReflectionMethod(Updater::class, 'canPostUpdate');
+        $method->setAccessible(true);
+
+        return $method->invoke($controller);
     }
 
     private function coreItems(): array

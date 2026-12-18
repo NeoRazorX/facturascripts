@@ -167,6 +167,28 @@ class EditContacto extends EditController
         }
     }
 
+    protected function deleteAction(): bool
+    {
+        // impedimos eliminar por error el contacto predeterminado de un cliente o proveedor
+        if ($this->active === $this->mainTabName()) {
+            $codes = $this->request->request->getArray('codes');
+            $codes[] = $this->request->input('code');
+            foreach ($codes as $code) {
+                $contact = new Contacto();
+                if (empty($code) || false === $contact->load($code)) {
+                    continue;
+                }
+
+                if ($contact->isCustomerDefault() || $contact->isSupplierDefault()) {
+                    Tools::log()->warning('default-not-deletable');
+                    return false;
+                }
+            }
+        }
+
+        return parent::deleteAction();
+    }
+
     protected function editAction(): bool
     {
         // cargamos el contacto tal y como está guardado, para saber después qué ha cambiado

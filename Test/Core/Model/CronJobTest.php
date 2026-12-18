@@ -451,6 +451,151 @@ final class CronJobTest extends TestCase
         $this->assertTrue($job->delete());
     }
 
+    public function testRunningCountsThreadFiles(): void
+    {
+        $job = new CronJob();
+        $job->jobname = 'TestNameThreads';
+        $job->pluginname = 'TestPluginThreads';
+        $this->assertTrue($job->everyDayAt(0)->isReady());
+
+        $running = null;
+        $files = null;
+        $released = null;
+        $this->assertTrue($job->run(function () use ($job, &$running, &$files, &$released) {
+            // durante la ejecución hay un archivo bloqueado y un hilo apuntado
+            $files = count($this->threadFiles($job));
+
+            $other = new CronJob();
+            $other->load($job->id);
+            $running = $other->running;
+
+            // el hilo sigue vivo, así que no se libera
+            $released = $other->releaseIfStale();
+        }));
+        $this->assertSame(1, $files);
+        $this->assertSame(1, $running);
+        $this->assertFalse($released);
+
+        // al terminar se elimina el archivo y no queda ningún hilo
+        $this->assertCount(0, $this->threadFiles($job));
+        $this->assertSame(0, $job->running);
+        $this->assertTrue($job->done);
+
+        $this->assertTrue($job->delete());
+    }
+
+    public function testReleaseDeadThreads(): void
+    {
+        // dos hilos en ejecución y con fecha reciente: por antigüedad no se liberaría ninguno
+        $job = new CronJob();
+        $job->jobname = 'TestNameDeadThread';
+        $job->pluginname = 'TestPluginDeadThread';
+        $job->running = 2;
+        $job->done = false;
+        $this->assertTrue($job->save());
+
+        // un hilo sigue vivo (mantiene bloqueado su archivo) y el otro ha muerto
+        $aliveFile = $this->threadFile($job, 'alive');
+        $handle = fopen($aliveFile, 'c');
+        $this->assertTrue(flock($handle, LOCK_EX));
+        $deadFile = $this->threadFile($job, 'dead');
+        touch($deadFile, time() - 60);
+
+        $this->assertTrue($job->releaseIfStale());
+        $this->assertSame(1, $job->running);
+        $this->assertFalse($job->done);
+        $this->assertTrue($job->failed);
+        $this->assertSame(1, $job->fails);
+        $this->assertFileDoesNotExist($deadFile);
+        $this->assertFileExists($aliveFile);
+
+        // ya no queda nada que liberar
+        $this->assertFalse($job->releaseIfStale());
+        $this->assertSame(1, $job->running);
+
+        // ahora muere el otro hilo
+        flock($handle, LOCK_UN);
+        fclose($handle);
+        touch($aliveFile, time() - 60);
+
+        $this->assertTrue($job->releaseIfStale());
+        $this->assertSame(0, $job->running);
+        $this->assertTrue($job->done);
+        $this->assertSame(2, $job->fails);
+        $this->assertCount(0, $this->threadFiles($job));
+
+        $this->assertTrue($job->delete());
+    }
+
+    public function testNewThreadFileIsNotDead(): void
+    {
+        $job = new CronJob();
+        $job->jobname = 'TestNameNewThread';
+        $job->pluginname = 'TestPluginNewThread';
+        $job->running = 1;
+        $job->done = false;
+        $this->assertTrue($job->save());
+
+        // un archivo recién creado puede no estar bloqueado todavía: no se da por muerto
+        $file = $this->threadFile($job, 'new');
+        $this->assertFalse($job->releaseIfStale());
+        $this->assertSame(1, $job->running);
+        $this->assertFileExists($file);
+
+        unlink($file);
+        $this->assertTrue($job->delete());
+    }
+
+    public function testRunDiscardsDeadThreads(): void
+    {
+        // un job frecuente con un hilo muerto: la fecha se renueva en cada ejecución
+        $job = new CronJob();
+        $job->jobname = 'TestNameRunDead';
+        $job->pluginname = 'TestPluginRunDead';
+        $job->running = 1;
+        $job->done = false;
+        $job->date = Tools::dateTime('-10 minutes');
+        $this->assertTrue($job->save());
+        touch($this->threadFile($job, 'dead'), time() - 60);
+
+        $this->assertTrue($job->every('1 minute')->run(function () {
+            return true;
+        }));
+
+        // el hilo muerto no se acumula en el contador
+        $this->assertSame(0, $job->running);
+        $this->assertTrue($job->done);
+        $this->assertCount(0, $this->threadFiles($job));
+
+        $this->assertTrue($job->delete());
+    }
+
+    public function testWithoutOverlappingReleasesDeadThreads(): void
+    {
+        // un trabajo que murió en plena ejecución
+        $job1 = new CronJob();
+        $job1->jobname = 'TestNameOverlapDead1';
+        $job1->pluginname = 'TestPluginOverlapDead';
+        $job1->running = 1;
+        $job1->done = false;
+        $this->assertTrue($job1->save());
+        touch($this->threadFile($job1, 'dead'), time() - 60);
+
+        // no impide la ejecución del segundo trabajo
+        $job2 = new CronJob();
+        $job2->jobname = 'TestNameOverlapDead2';
+        $job2->pluginname = 'TestPluginOverlapDead';
+        $job2->date = Tools::dateTime('-10 minutes');
+        $this->assertTrue($job2->every('1 minute')->withoutOverlapping('TestNameOverlapDead1')->isReady());
+
+        $this->assertTrue($job1->reload());
+        $this->assertSame(0, $job1->running);
+        $this->assertTrue($job1->done);
+        $this->assertTrue($job1->failed);
+
+        $this->assertTrue($job1->delete());
+    }
+
     public function testWithoutOverlapping(): void
     {
         // creamos un trabajo en ejecución
@@ -995,8 +1140,29 @@ final class CronJobTest extends TestCase
 
     protected function tearDown(): void
     {
+        // eliminamos los archivos de hilos que hayan podido quedar
+        $folder = Tools::folder(CronJob::THREADS_PATH);
+        foreach (is_dir($folder) ? Tools::folderScan($folder) : [] as $name) {
+            unlink($folder . DIRECTORY_SEPARATOR . $name);
+        }
+
         CronJob::clearMaxExecutionTime();
         Kernel::setMockExecutionTime(null);
         $this->logErrors();
+    }
+
+    private function threadFile(CronJob $job, string $name): string
+    {
+        $folder = Tools::folder(CronJob::THREADS_PATH);
+        Tools::folderCheckOrCreate($folder);
+
+        $file = $folder . DIRECTORY_SEPARATOR . $job->id . '_' . $name . '.lock';
+        touch($file);
+        return $file;
+    }
+
+    private function threadFiles(CronJob $job): array
+    {
+        return glob(Tools::folder(CronJob::THREADS_PATH) . DIRECTORY_SEPARATOR . $job->id . '_*.lock') ?: [];
     }
 }

@@ -218,6 +218,71 @@ final class EmailSentTest extends TestCase
         $this->assertFalse(is_dir($folder));
     }
 
+    public function testCantSaveUnsafeAttachmentPath(): void
+    {
+        // el uuid y el remitente forman la ruta de la carpeta de adjuntos
+        foreach (['../../../..', '..', 'a/b', 'a\\b', 'abc def', str_repeat('a', 14)] as $uuid) {
+            $emailSent = new EmailSent();
+            $emailSent->addressee = 'test@example.com';
+            $emailSent->attachment = true;
+            $emailSent->body = 'Test body content';
+            $emailSent->email_from = 'sender@example.com';
+            $emailSent->subject = 'Test Subject';
+            $emailSent->uuid = $uuid;
+            $this->assertFalse($emailSent->save(), 'uuid: ' . $uuid);
+        }
+
+        foreach (['../sender@example.com', 'a/../b@example.com', 'a\\b@example.com', '..'] as $emailFrom) {
+            $emailSent = new EmailSent();
+            $emailSent->addressee = 'test@example.com';
+            $emailSent->attachment = true;
+            $emailSent->body = 'Test body content';
+            $emailSent->email_from = $emailFrom;
+            $emailSent->subject = 'Test Subject';
+            $emailSent->uuid = uniqid();
+            $this->assertFalse($emailSent->save(), 'email_from: ' . $emailFrom);
+        }
+    }
+
+    public function testDeleteIgnoresUnsafeAttachmentPath(): void
+    {
+        // creamos un email enviado con un adjunto
+        $emailSent = new EmailSent();
+        $emailSent->addressee = 'test@example.com';
+        $emailSent->attachment = true;
+        $emailSent->body = 'Test body content';
+        $emailSent->email_from = 'sender@example.com';
+        $emailSent->subject = 'Test Subject';
+        $emailSent->uuid = uniqid();
+        $this->assertTrue($emailSent->save());
+
+        $sentFolder = FS_FOLDER . '/' . NewMail::getAttachmentPath($emailSent->email_from, 'Sent');
+        $folder = $sentFolder . $emailSent->uuid;
+        $this->assertTrue(Tools::folderCheckOrCreate($folder));
+        $this->assertNotFalse(file_put_contents($folder . '/test.txt', 'test'));
+        $this->assertCount(1, $emailSent->getAttachments());
+
+        // un archivo fuera de la carpeta de adjuntos, en la del remitente
+        $outsideFile = dirname($sentFolder) . '/outside-' . $emailSent->uuid . '.txt';
+        $this->assertNotFalse(file_put_contents($outsideFile, 'test'));
+
+        // simulamos un registro antiguo cuyo uuid apunta fuera de la carpeta de adjuntos
+        $uuid = $emailSent->uuid;
+        $emailSent->uuid = '..';
+        $this->assertSame([], $emailSent->getAttachments());
+
+        // al eliminarlo no se toca nada fuera de la carpeta de adjuntos
+        $this->assertTrue($emailSent->delete());
+        $this->assertTrue(file_exists($outsideFile));
+        $this->assertTrue(file_exists($folder . '/test.txt'));
+
+        // limpiamos
+        $this->assertTrue(unlink($outsideFile));
+        $this->assertTrue(unlink($folder . '/test.txt'));
+        $this->assertTrue(rmdir($folder));
+        $this->assertFalse(is_dir($sentFolder . $uuid));
+    }
+
     protected function tearDown(): void
     {
         $this->logErrors();

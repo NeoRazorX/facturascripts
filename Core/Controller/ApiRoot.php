@@ -30,13 +30,14 @@ class ApiRoot extends ApiController
 {
     /** @var array */
     private static $custom_resources = [
-        'crearAlbaranCliente', 'crearAlbaranProveedor', 'crearFacturaCliente', 'crearFacturaProveedor',
+        'attachedfiles', 'crearAlbaranCliente', 'crearAlbaranProveedor', 'crearFacturaCliente', 'crearFacturaProveedor',
         'crearFacturaRectificativaCliente', 'crearPedidoCliente', 'crearPedidoProveedor', 'crearPresupuestoCliente',
         'crearPresupuestoProveedor', 'editarAlbaranCliente', 'editarAlbaranProveedor', 'editarFacturaCliente',
         'editarFacturaProveedor', 'editarPedidoCliente', 'editarPedidoProveedor', 'editarPresupuestoCliente',
         'editarPresupuestoProveedor', 'exportarAlbaranCliente', 'exportarAlbaranProveedor', 'exportarFacturaCliente',
         'exportarFacturaProveedor', 'exportarPedidoCliente', 'exportarPedidoProveedor', 'exportarPresupuestoCliente',
-        'exportarPresupuestoProveedor', 'pagarFacturaCliente', 'pagarFacturaProveedor', 'plugins', 'uploadFiles'
+        'exportarPresupuestoProveedor', 'pagarFacturaCliente', 'pagarFacturaProveedor', 'plugins', 'productoimagenes',
+        'uploadFiles'
     ];
 
     public static function addCustomResource(string $name): void
@@ -52,7 +53,7 @@ class ApiRoot extends ApiController
     protected function exposeResources(array &$map): void
     {
         // unimos los recursos personalizados con los modelos autoexpuestos,
-        // eliminando duplicados (p. ej. attachedfiles existe en ambos)
+        // eliminando duplicados
         $resources = array_unique(array_merge(self::$custom_resources, array_keys($map)));
 
         // ordenamos

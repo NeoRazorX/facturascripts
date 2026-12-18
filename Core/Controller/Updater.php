@@ -47,6 +47,9 @@ class Updater extends Controller
 {
     const CORE_ZIP_FOLDER = 'facturascripts';
     const DEPLOY_PENDING_FILE = 'update_deploy_pending';
+
+    /** Archivo de MyFiles con la versión del núcleo que completó el último post-update. */
+    const DEPLOYED_VERSION_FILE = 'update_deployed_version';
     const UPDATE_CORE_URL = 'https://facturascripts.com/DownloadBuild';
 
     /** @var array */
@@ -196,7 +199,33 @@ class Updater extends Controller
         }
 
         Tools::log()->notice('reloading');
-        $this->redirect($this->getClassName() . '?action=post-update', 3);
+        $url = $this->getClassName() . '?action=post-update&multireqtoken=' . $this->multiRequestProtection->newToken();
+        $this->redirect($url, 3);
+    }
+
+    /**
+     * Indica si se puede ejecutar el post-update. Tras actualizar el núcleo, la redirección la
+     * genera la versión anterior, que no envía el token del formulario: en ese caso la versión
+     * desplegada no coincide con la actual y se permite. En cualquier otro, se exige el token.
+     */
+    private function canPostUpdate(): bool
+    {
+        if ($this->deployedVersion() !== (string)Kernel::version()) {
+            return true;
+        }
+
+        // con el modo mantenimiento activo, index.php ya ha validado el token de mantenimiento
+        if (Maintenance::isActive() && '' !== $this->request->get(Maintenance::URL_PARAM, '')) {
+            return true;
+        }
+
+        return $this->validateFormToken();
+    }
+
+    private function deployedVersion(): string
+    {
+        $filePath = Tools::folder('MyFiles', self::DEPLOYED_VERSION_FILE);
+        return file_exists($filePath) ? trim((string)file_get_contents($filePath)) : '';
     }
 
     private function deleteCrashFilesAction(): void
@@ -306,6 +335,9 @@ class Updater extends Controller
             if ($http->saveAs(Tools::folder($item['filename']))) {
                 Tools::log()->notice('download-completed');
                 $this->updaterItems[$key]['downloaded'] = true;
+                if ($item['id'] != Forja::CORE_PROJECT_ID) {
+                    $this->updaterItems[$key]['warnings'] = self::getUpdateWarnings($item['filename']);
+                }
                 break;
             }
 
@@ -425,7 +457,8 @@ class Updater extends Controller
                 'url' => self::UPDATE_CORE_URL . '/' . Forja::CORE_PROJECT_ID . '/' . $build['version'],
                 'version' => $build['version'],
                 'mincore' => 0,
-                'maxcore' => 0
+                'maxcore' => 0,
+                'warnings' => []
             ];
 
             if ($build['stable']) {
@@ -481,7 +514,8 @@ class Updater extends Controller
                 'url' => self::UPDATE_CORE_URL . '/' . $id . '/' . $build['version'],
                 'version' => $build['version'],
                 'mincore' => $build['mincore'],
-                'maxcore' => $build['maxcore']
+                'maxcore' => $build['maxcore'],
+                'warnings' => self::getUpdateWarnings($fileName)
             ];
 
             if ($build['stable']) {
@@ -494,6 +528,43 @@ class Updater extends Controller
         }
 
         return [];
+    }
+
+    /**
+     * Devuelve los avisos de la actualización ya descargada de un plugin: si no es compatible
+     * o requiere plugins o extensiones de PHP que no tenemos.
+     */
+    private static function getUpdateWarnings(string $fileName): array
+    {
+        $zipPath = Tools::folder($fileName);
+        if (false === file_exists($zipPath)) {
+            return [];
+        }
+
+        $plugin = Plugin::getFromZip($zipPath);
+        if (null === $plugin) {
+            return [];
+        }
+
+        $warnings = [];
+        if (false === $plugin->compatible) {
+            $warnings[] = $plugin->compatibilityDescription();
+        }
+
+        $enabledPlugins = Plugins::enabled();
+        foreach ($plugin->require as $require) {
+            if (false === in_array($require, $enabledPlugins)) {
+                $warnings[] = Tools::trans('plugin-needed', ['%pluginName%' => $require]);
+            }
+        }
+
+        foreach ($plugin->require_php as $require) {
+            if (false === extension_loaded($require)) {
+                $warnings[] = Tools::trans('php-extension-needed', ['%extension%' => $require]);
+            }
+        }
+
+        return $warnings;
     }
 
     private function notWritableFolders(): array
@@ -531,16 +602,22 @@ class Updater extends Controller
 
     private function postUpdateAction(): void
     {
+        if (false === $this->canPostUpdate()) {
+            return;
+        }
+
         $plugName = $this->request->get('init', '');
         if ($plugName) {
             Plugins::deploy(true, true);
             $this->finishMaintenance();
+            $this->saveDeployedVersion();
             return;
         }
 
         Migrations::run();
         Plugins::deploy(true, true);
         $this->finishMaintenance();
+        $this->saveDeployedVersion();
 
         // informamos a la telemetría de la nueva versión del core y de la lista de plugins
         $this->telemetryManager->update(true);
@@ -566,6 +643,11 @@ class Updater extends Controller
         Tools::log()->warning('app-key-missing', [
             '%line%' => "define('FS_APP_KEY', '" . AppKey::generate() . "');"
         ]);
+    }
+
+    private function saveDeployedVersion(): void
+    {
+        file_put_contents(Tools::folder('MyFiles', self::DEPLOYED_VERSION_FILE), (string)Kernel::version());
     }
 
     private function setCoreWarnings(): void
@@ -672,7 +754,8 @@ class Updater extends Controller
             $this->response->setContent('reloading...');
 
             // el post-update lleva el token para atravesar el modo mantenimiento
-            $url = $this->getClassName() . '?action=post-update&init=' . $init;
+            $url = $this->getClassName() . '?action=post-update&init=' . $init
+                . '&multireqtoken=' . $this->multiRequestProtection->newToken();
             if ($maintenanceToken) {
                 $url .= '&' . Maintenance::URL_PARAM . '=' . $maintenanceToken;
             }

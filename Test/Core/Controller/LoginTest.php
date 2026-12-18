@@ -257,6 +257,64 @@ final class LoginTest extends TestCase
         }
     }
 
+    public function testChangePasswordNeedsSecret(): void
+    {
+        // el sufijo numérico garantiza que la contraseña cumple la política aunque el hex no traiga dígitos
+        $oldPassword = 'Old-password-' . bin2hex(random_bytes(4)) . '1';
+        $newPassword = 'New-password-' . bin2hex(random_bytes(4)) . '2';
+        $user = $this->getRandomUser();
+        $user->setPassword($oldPassword);
+        $this->assertTrue($user->save());
+
+        $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
+        $ip = $this->getRandomIp();
+        $_SERVER['REMOTE_ADDR'] = $ip;
+
+        try {
+            // sin contraseña de base de datos ni clave de recuperación, nunca se cambia la contraseña
+            $controller = new TestableLogin('Login', '/login');
+            $controller->recoverySecret = '';
+            for ($i = 0; $i <= Login::MAX_INCIDENT_COUNT; $i++) {
+                $this->changePassword($controller, $user->nick, $newPassword, '');
+            }
+            $this->assertTrue($this->reloadUser($user)->verifyPassword($oldPassword), 'changed-with-empty-secret');
+
+            // y esos intentos no cuentan como incidentes, porque no hay secreto que adivinar
+            $this->assertFalse($controller->userHasManyIncidents($ip, $user->nick));
+
+            // con clave de recuperación, una clave vacía o incorrecta no sirve
+            $controller->recoverySecret = 'recovery-' . bin2hex(random_bytes(4));
+            $this->changePassword($controller, $user->nick, $newPassword, '');
+            $this->changePassword($controller, $user->nick, $newPassword, 'wrong-key');
+            $this->assertTrue($this->reloadUser($user)->verifyPassword($oldPassword), 'changed-with-wrong-secret');
+
+            // la clave correcta sí cambia la contraseña
+            $this->changePassword($controller, $user->nick, $newPassword, $controller->recoverySecret);
+            $this->assertTrue(
+                $this->reloadUser($user)->verifyPassword($newPassword),
+                'not-changed-with-secret: ' . json_encode(array_column(Tools::log()->read(), 'original'))
+            );
+        } finally {
+            if (null === $previousIp) {
+                unset($_SERVER['REMOTE_ADDR']);
+            } else {
+                $_SERVER['REMOTE_ADDR'] = $previousIp;
+            }
+            $user->delete();
+        }
+    }
+
+    public function testRecoverySecretIsDbPasswordWhenSet(): void
+    {
+        // con contraseña de base de datos, el secreto es esa contraseña
+        $dbPassword = (string)Tools::config('db_pass', '');
+        if ('' === $dbPassword) {
+            $this->markTestSkipped('database-without-password');
+        }
+
+        $this->assertSame($dbPassword, $this->invoke('getRecoverySecret', []));
+    }
+
     public function testTitleBeforeAndAfterWizard(): void
     {
         $homepage = Tools::settings('default', 'homepage');
@@ -306,6 +364,113 @@ final class LoginTest extends TestCase
         $this->assertFalse($this->invoke('checkFormToken', [$request, 'admin']));
     }
 
+    public function testLogoutIsIdempotent(): void
+    {
+        $user = $this->getRandomUser();
+        $user->setPassword('test-password-' . bin2hex(random_bytes(4)));
+        $user->newLogkey('127.0.0.1', 'phpunit');
+        $this->assertTrue($user->save());
+        $logkey = $user->logkey;
+
+        try {
+            $controller = new TestableLogin('Login', '/login');
+            $request = new Request([
+                'cookies' => ['fsNick' => $user->nick, 'fsLogkey' => $logkey],
+                'query' => ['action' => 'logout', 'multireqtoken' => $this->newToken($user->nick)],
+            ]);
+
+            // la primera petición cierra la sesión: invalida la logkey, borra las cookies y redirige al login
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+            $this->assertFalse($this->reloadUser($user)->verifyLogkey($logkey));
+            $this->assertSame(1, $controller->cookiesCleared);
+            $this->assertSame(1, $controller->redirects);
+
+            // la misma petición repetida con las cookies aún puestas (doble clic) termina igual, sin avisos
+            Tools::log()->clear();
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+            $this->assertSame(2, $controller->cookiesCleared);
+            $this->assertSame(2, $controller->redirects);
+            $this->assertEmpty(Tools::log()->read('', ['warning', 'error']));
+
+            // y repetida ya sin cookies (recarga, botón atrás) solo redirige al login
+            $request = new Request([
+                'query' => ['action' => 'logout', 'multireqtoken' => $request->query('multireqtoken')],
+            ]);
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+            $this->assertSame(2, $controller->cookiesCleared);
+            $this->assertSame(3, $controller->redirects);
+            $this->assertEmpty(Tools::log()->read('', ['warning', 'error']));
+        } finally {
+            $user->delete();
+        }
+    }
+
+    public function testLogoutWithInvalidTokenKeepsSession(): void
+    {
+        $user = $this->getRandomUser();
+        $user->setPassword('test-password-' . bin2hex(random_bytes(4)));
+        $user->newLogkey('127.0.0.1', 'phpunit');
+        $this->assertTrue($user->save());
+
+        try {
+            // un token sin el nick (CSRF) no cierra la sesión
+            $controller = new TestableLogin('Login', '/login');
+            $request = new Request([
+                'cookies' => ['fsNick' => $user->nick, 'fsLogkey' => $user->logkey],
+                'query' => ['action' => 'logout', 'multireqtoken' => $this->newToken('')],
+            ]);
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+            $this->assertTrue($this->reloadUser($user)->verifyLogkey($user->logkey));
+            $this->assertSame(0, $controller->cookiesCleared);
+            $this->assertSame(0, $controller->redirects);
+        } finally {
+            $user->delete();
+        }
+    }
+
+    public function testMissingUserNameDoesNotFail(): void
+    {
+        $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
+        $ip = $this->getRandomIp();
+        $_SERVER['REMOTE_ADDR'] = $ip;
+
+        try {
+            // un formulario sin el nombre de usuario no debe provocar un TypeError
+            foreach (['changePasswordAction', 'twoFactorValidationAction'] as $action) {
+                $request = new Request([
+                    'request' => ['multireqtoken' => $this->newToken('')],
+                ]);
+                $this->invoke($action, [$request]);
+            }
+
+            // la verificación en dos pasos sin usuario cuenta como incidente de la IP
+            $incidents = array_filter($this->invoke('getIpList', []), function ($item) use ($ip) {
+                return $item['ip'] === $ip;
+            });
+            $this->assertNotEmpty($incidents);
+        } finally {
+            if (null === $previousIp) {
+                unset($_SERVER['REMOTE_ADDR']);
+            } else {
+                $_SERVER['REMOTE_ADDR'] = $previousIp;
+            }
+        }
+    }
+
+    private function changePassword(Login $controller, string $nick, string $password, string $secret): void
+    {
+        $request = new Request([
+            'request' => [
+                'fsNewUserPasswd' => $nick,
+                'fsNewPasswd' => $password,
+                'fsNewPasswd2' => $password,
+                'fsDbPasswd' => $secret,
+                'multireqtoken' => $this->newToken(''),
+            ],
+        ]);
+        (new ReflectionMethod(Login::class, 'changePasswordAction'))->invokeArgs($controller, [$request]);
+    }
+
     private function getRandomIp(): string
     {
         return rand(1, 255) . '.' . rand(1, 255) . '.' . rand(1, 255) . '.' . rand(1, 255);
@@ -314,6 +479,11 @@ final class LoginTest extends TestCase
     private function invoke(string $method, array $args)
     {
         return (new ReflectionMethod(Login::class, $method))->invokeArgs($this->controller, $args);
+    }
+
+    private function invokeOn(Login $controller, string $method, array $args)
+    {
+        return (new ReflectionMethod(Login::class, $method))->invokeArgs($controller, $args);
     }
 
     private function login(string $nick, string $password): void
@@ -336,11 +506,45 @@ final class LoginTest extends TestCase
         return $multiRequestProtection->newToken();
     }
 
+    private function reloadUser(User $user): User
+    {
+        $reloaded = new User();
+        $this->assertTrue($reloaded->load($user->nick));
+        return $reloaded;
+    }
+
     private function runController(): void
     {
         // run() imprime la página de login, que no necesitamos
         ob_start();
         $this->controller->run();
         ob_end_clean();
+    }
+}
+
+final class TestableLogin extends Login
+{
+    /** @var int */
+    public $cookiesCleared = 0;
+
+    /** @var string */
+    public $recoverySecret = '';
+
+    /** @var int */
+    public $redirects = 0;
+
+    protected function clearCookies(Request $request): void
+    {
+        $this->cookiesCleared++;
+    }
+
+    protected function getRecoverySecret(): string
+    {
+        return $this->recoverySecret;
+    }
+
+    protected function redirectToLogin(): void
+    {
+        $this->redirects++;
     }
 }

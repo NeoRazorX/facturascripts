@@ -21,9 +21,11 @@ namespace FacturaScripts\Core\Model\Base;
 
 use FacturaScripts\Core\Lib\RefundReason;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\Accounting\InvoiceToAccounting;
 use FacturaScripts\Dinamic\Lib\ReceiptGenerator;
 use FacturaScripts\Dinamic\Model\Asiento;
+use FacturaScripts\Dinamic\Model\AttachedFileRelation;
 
 /**
  * Trait con la funcionalidad común de las facturas.
@@ -236,8 +238,18 @@ trait InvoiceTrait
 
     protected function onChangeTotal(): bool
     {
-        // eliminamos el asiento contable
+        // guardamos los archivos adjuntos del asiento contable, para pasarlos al nuevo
         $asiento = $this->getAccountingEntry();
+        $relations = [];
+        if ($asiento->exists()) {
+            new AttachedFileRelation();
+            $relations = AttachedFileRelation::all([
+                Where::eq('model', $asiento->modelClassName()),
+                Where::eq('modelid|modelcode', $asiento->id())
+            ], ['id' => 'ASC'], 0, 0);
+        }
+
+        // eliminamos el asiento contable
         $asiento->editable = true;
         if ($asiento->exists() && false === $asiento->delete()) {
             Tools::log()->warning('cant-remove-account-entry');
@@ -248,6 +260,26 @@ trait InvoiceTrait
         $this->idasiento = null;
         $tool = new InvoiceToAccounting();
         $tool->generate($this);
+
+        // pasamos los archivos adjuntos al nuevo asiento contable
+        foreach ($relations as $relation) {
+            if (empty($this->idasiento)) {
+                break;
+            }
+
+            $newRelation = new AttachedFileRelation();
+            $newRelation->creationdate = $relation->creationdate;
+            $newRelation->idfile = $relation->idfile;
+            $newRelation->model = $relation->model;
+            $newRelation->modelcode = (string)$this->idasiento;
+            $newRelation->modelid = (int)$this->idasiento;
+            $newRelation->nick = $relation->nick;
+            $newRelation->observations = $relation->observations;
+            $newRelation->orden = $relation->orden;
+            if (false === $newRelation->save()) {
+                return false;
+            }
+        }
 
         // comprobamos los recibos
         $generator = new ReceiptGenerator();

@@ -1,7 +1,7 @@
 {#
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -184,7 +184,57 @@
             window.location = url;
             return false;
         }
+
+        function searchList(querySelectorInput, querySelectorItem, querySelectorPluginName) {
+            $(querySelectorInput).on('keyup', function (e) {
+                const query = this.value.toLowerCase().trim();
+                $(querySelectorItem).each(function (index, value) {
+                    $(value).toggle($(querySelectorPluginName, value).text().toLowerCase().trim().includes(query));
+                });
+            });
+        }
+
+        $(document).ready(function () {
+            searchList('#querySearchPlugin', '#all-plugins .wrapper-card', '.card-title, .card-text');
+            searchList('#querySearchInstalledPlugins', '#installed-plugins .item-plugin', '.plugin-name, .plugin-description');
+
+            // botones para limpiar los buscadores, visibles solo cuando hay texto
+            function setupClearButton(input, button) {
+                const $input = $(input);
+                const $button = $(button);
+                $input.on('input', function () {
+                    $button.toggleClass('d-none', this.value.length === 0);
+                });
+                $button.on('click', function () {
+                    $input.val('').trigger('keyup').focus();
+                    $button.addClass('d-none');
+                });
+            }
+
+            setupClearButton('#querySearchInstalledPlugins', '#clearSearchInstalledPlugins');
+            setupClearButton('#querySearchPlugin', '#clearSearchPlugin');
+        });
     </script>
+    {% if config('disable_add_plugins', false) == false %}
+        <script>
+            // si los archivos son demasiado grandes, no se pueden subir
+            $(document).ready(function () {
+                $("#f_add_plugins").submit(function (e) {
+                    let size = 0;
+                    let files = document.querySelector('#f_add_plugins input[type=file]').files;
+                    for (let i = 0; i < files.length; i++) {
+                        size += files[i].size;
+                    }
+
+                    if (size > {{ fsc.getMaxFileUpload() }} * 1024 * 1024) { // MB
+                        e.preventDefault();
+                        alert('{{ trans('plugin-file-too-big', {'%size%': fsc.getMaxFileUpload()}) }}');
+                        animateSpinner('remove');
+                    }
+                });
+            });
+        </script>
+    {% endif %}
     {% if config('disable_rm_plugins', false) == false %}
         <script>
             function deletePlugin(pluginName) {
@@ -241,51 +291,6 @@
                 // Eliminar el modal del DOM cuando se cierra
                 document.getElementById('dynamicAdminPluginsDeleteModal').addEventListener('hidden.bs.modal', function () {
                     document.getElementById('dynamicAdminPluginsDeleteModal').remove();
-                });
-            }
-
-            $(document).ready(function () {
-                searchList('#querySearchPlugin', '#all-plugins .wrapper-card', '.card-title, .card-text');
-                searchList('#querySearchInstalledPlugins', '#installed-plugins .item-plugin', '.plugin-name, .plugin-description');
-
-                // botones para limpiar los buscadores, visibles solo cuando hay texto
-                function setupClearButton(input, button) {
-                    const $input = $(input);
-                    const $button = $(button);
-                    $input.on('input', function () {
-                        $button.toggleClass('d-none', this.value.length === 0);
-                    });
-                    $button.on('click', function () {
-                        $input.val('').trigger('keyup').focus();
-                        $button.addClass('d-none');
-                    });
-                }
-
-                setupClearButton('#querySearchInstalledPlugins', '#clearSearchInstalledPlugins');
-                setupClearButton('#querySearchPlugin', '#clearSearchPlugin');
-
-                // si los archivos son demasiado grandes, no se pueden subir
-                $("#f_add_plugins").submit(function (e) {
-                    let size = 0;
-                    let files = document.querySelector('input[type=file]').files;
-                    for (let i = 0; i < files.length; i++) {
-                        size += files[i].size;
-                    }
-
-                    if (size > {{ fsc.getMaxFileUpload() }} * 1024 * 1024) { // MB
-                        e.preventDefault();
-                        alert('{{ trans('plugin-file-too-big', {'%size%': fsc.getMaxFileUpload()}) }}');
-                        animateSpinner('remove');
-                    }
-                });
-            });
-
-            function searchList(querySelectorInput, querySelectorItem, querySelectorPluginName) {
-                $(querySelectorInput).on('keyup', function (e) {
-                    const query = this.value.toLowerCase().trim();
-                    $(querySelectorItem).each(function (index, value) {
-                        $(value).toggle($(querySelectorPluginName, value).text().toLowerCase().trim().includes(query));
-                    });
                 });
             }
         </script>

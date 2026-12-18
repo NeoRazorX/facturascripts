@@ -22,6 +22,8 @@ namespace FacturaScripts\Test\Core\Model;
 use Closure;
 use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Model\Asiento;
+use FacturaScripts\Core\Model\AttachedFile;
+use FacturaScripts\Core\Model\AttachedFileRelation;
 use FacturaScripts\Core\Model\Ejercicio;
 use FacturaScripts\Core\Model\RegularizacionImpuesto;
 use FacturaScripts\Core\Tools;
@@ -398,13 +400,17 @@ final class AsientoTest extends TestCase
         // obtenemos una fecha posterior a la de cierre del ejercicio
         $nextDate = date(Tools::DATE_STYLE, strtotime($exercise->fechafin . ' +1 day'));
 
+        // comprobamos si ya existe el ejercicio siguiente antes de guardar el asiento con esa fecha,
+        // porque al guardarlo se crea el ejercicio aunque el asiento no se guarde
+        $nextExercise = new Ejercicio();
+        $nextExercise->idempresa = $exercise->idempresa;
+        $nextExists = $nextExercise->loadFromDate($nextDate, true, false);
+
         // asignamos esa fecha al asiento
         $asiento->fecha = $nextDate;
         $this->assertFalse($asiento->save(), 'asiento-can-set-date-after-exercise-end');
 
         // obtenemos el ejercicio siguiente
-        $nextExercise = new Ejercicio();
-        $nextExercise->idempresa = $exercise->idempresa;
         $this->assertTrue($nextExercise->loadFromDate($nextDate), 'can-not-load-next-exercise');
 
         // cambiamos el ejercicio del asiento
@@ -414,7 +420,12 @@ final class AsientoTest extends TestCase
 
         // eliminamos
         $this->assertTrue($asiento->delete(), 'asiento-cant-delete-7');
-        $this->assertTrue($nextExercise->delete(), 'next-exercise-cant-delete');
+
+        // eliminamos el ejercicio siguiente solo si lo ha creado este test:
+        // puede ser el del año actual, que usan otros tests con su plan contable
+        if (false === $nextExists) {
+            $this->assertTrue($nextExercise->delete(), 'next-exercise-cant-delete');
+        }
     }
 
     public function testRenumber(): void
@@ -537,6 +548,50 @@ final class AsientoTest extends TestCase
         $this->assertTrue($asiento->delete(), 'asiento-cant-delete');
         $this->assertFalse($firstLine->exists(), 'linea-cant-delete-1');
         $this->assertFalse($secondLine->exists(), 'linea-cant-delete-2');
+    }
+
+    public function testDeleteRemovesAttachedFileRelations(): void
+    {
+        // creamos dos asientos
+        $asiento = new Asiento();
+        $asiento->concepto = 'Test';
+        $this->assertTrue($asiento->save(), 'asiento-cant-save');
+
+        $other = new Asiento();
+        $other->concepto = 'Test 2';
+        $this->assertTrue($other->save(), 'asiento-cant-save-2');
+
+        // creamos un archivo adjunto
+        $name = 'asiento_' . $asiento->idasiento . '_attached.jpeg';
+        $source = FS_FOLDER . '/Test/__files/xss_img_src_onerror_alert(123).jpeg';
+        $this->assertTrue(copy($source, FS_FOLDER . '/MyFiles/' . $name), 'file-not-copied');
+
+        $file = new AttachedFile();
+        $file->path = $name;
+        $this->assertTrue($file->save(), 'file-cant-save');
+
+        // lo relacionamos con los dos asientos
+        $relations = [];
+        foreach ([$asiento, $other] as $entry) {
+            $relation = new AttachedFileRelation();
+            $relation->idfile = $file->idfile;
+            $relation->model = $entry->modelClassName();
+            $relation->modelid = $entry->id();
+            $relation->modelcode = (string)$entry->id();
+            $this->assertTrue($relation->save(), 'relation-cant-save');
+            $relations[] = $relation;
+        }
+
+        // al eliminar el primer asiento se elimina su relación, pero no la del otro ni el archivo
+        $this->assertTrue($asiento->delete(), 'asiento-cant-delete');
+        $this->assertFalse($relations[0]->exists(), 'relation-not-deleted');
+        $this->assertTrue($relations[1]->exists(), 'other-relation-deleted');
+        $this->assertTrue($file->exists(), 'file-deleted');
+
+        // eliminamos
+        $this->assertTrue($other->delete(), 'asiento-cant-delete-2');
+        $this->assertFalse($relations[1]->exists(), 'relation-not-deleted-2');
+        $this->assertTrue($file->delete(), 'file-cant-delete');
     }
 
     protected function tearDown(): void

@@ -81,7 +81,7 @@ trait ApiBusinessDocumentTrait
         }
 
         // coste solo existe en las líneas de venta.
-        if (isset($data['coste']) && property_exists($line, 'coste')) {
+        if (isset($data['coste']) && $line->hasColumn('coste')) {
             $line->coste = (float)$data['coste'];
         }
 

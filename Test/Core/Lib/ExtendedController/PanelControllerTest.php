@@ -55,6 +55,17 @@ final class PanelControllerTest extends TestCase
         $this->assertSame(array_keys($controller->views), array_keys($groups['']));
     }
 
+    public function testHasTab(): void
+    {
+        $controller = $this->controllerWithViews();
+        foreach (array_keys($controller->views) as $viewName) {
+            $this->assertTrue($controller->hasTab($viewName));
+        }
+
+        $this->assertFalse($controller->hasTab('NotExistingTab'));
+        $this->assertFalse($controller->hasTab(''));
+    }
+
     public function testSetTabGroupKeepsInsertionOrder(): void
     {
         $controller = $this->controllerWithViews();

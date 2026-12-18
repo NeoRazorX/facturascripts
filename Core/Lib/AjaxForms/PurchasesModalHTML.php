@@ -183,6 +183,39 @@ class PurchasesModalHTML
             . '</table>';
     }
 
+    /**
+     * Devuelve las filas del listado de proveedores del modal: los que coinciden con la búsqueda
+     * o, si no se busca nada, los más recientes.
+     */
+    public static function renderSupplierList(string $query = ''): string
+    {
+        $query = trim($query);
+        $trs = '';
+        foreach (static::findProveedores($query) as $pro) {
+            $name = static::highlight($pro->nombre, $query);
+            if ($pro->nombre !== $pro->razonsocial) {
+                $name .= ' <small>(' . static::highlight($pro->razonsocial, $query) . ')</small>';
+            }
+
+            $trs .= '<tr class="clickableRow" onclick="document.forms[\'purchasesForm\'][\'codproveedor\'].value = \''
+                . $pro->codproveedor . '\'; $(\'#findSupplierModal\').modal(\'hide\'); purchasesFormAction(\'set-supplier\', \'0\'); return false;">'
+                . '<td><i class="fa-solid fa-user fa-fw"></i> ' . $name . '</td>'
+                . '<td class="text-end text-nowrap small text-muted">'
+                . static::highlight($pro->cifnif, $query)
+                . '<span class="ms-2">' . static::highlight($pro->codproveedor, $query) . '</span>'
+                . '</td>'
+                . self::renderNewSupplier($pro)
+                . '</tr>';
+        }
+
+        if ('' === $trs) {
+            $colspan = 2 + count(self::newSupplierFields());
+            return '<tr><td colspan="' . $colspan . '" class="text-muted">' . Tools::trans('no-data') . '</td></tr>';
+        }
+
+        return $trs;
+    }
+
     protected static function fabricantes(): string
     {
         $options = '<option value="">' . Tools::trans('manufacturer') . '</option>'
@@ -209,6 +242,45 @@ class PurchasesModalHTML
 
         return '<select name="fp_codfamilia" class="form-select" onchange="return purchasesFormAction(\'find-product\', \'0\');">'
             . $options . '</select>';
+    }
+
+    /**
+     * Devuelve los proveedores que coinciden con la búsqueda, con los mismos campos
+     * que Proveedor::codeModelSearch(). Sin búsqueda, los más recientes.
+     *
+     * @return Proveedor[]
+     */
+    protected static function findProveedores(string $query): array
+    {
+        $where = [Where::isNull('fechabaja')];
+        if ('' === $query) {
+            return Proveedor::all($where, ['fechaalta' => 'DESC', 'LOWER(nombre)' => 'ASC'], 0, 50);
+        }
+
+        $fields = 'cifnif|codproveedor|email|nombre|observaciones|razonsocial|telefono1|telefono2';
+        array_unshift($where, Where::like($fields, Tools::noHtml(mb_strtolower($query, 'UTF8'))));
+        return Proveedor::all($where, ['LOWER(nombre)' => 'ASC'], 0, 50);
+    }
+
+    /**
+     * Devuelve el texto escapado, con las coincidencias con la búsqueda en negrita.
+     */
+    protected static function highlight(?string $text, string $query): string
+    {
+        $decoded = html_entity_decode($text ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $parts = '' === $query ?
+            false :
+            preg_split('/(' . preg_quote($query, '/') . ')/iu', $decoded, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (false === $parts) {
+            return htmlspecialchars($decoded, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
+
+        $html = '';
+        foreach ($parts as $num => $part) {
+            $escaped = htmlspecialchars($part, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $html .= $num % 2 === 1 ? '<strong>' . $escaped . '</strong>' : $escaped;
+        }
+        return $html;
     }
 
     protected static function html(?string $text): string
@@ -463,17 +535,6 @@ class PurchasesModalHTML
 
     protected static function modalProveedores(string $url): string
     {
-        $trs = '';
-        $where = [Where::isNull('fechabaja')];
-        foreach (Proveedor::all($where, ['fechaalta' => 'DESC', 'LOWER(nombre)' => 'ASC'], 0, 50) as $pro) {
-            $name = ($pro->nombre === $pro->razonsocial) ? $pro->nombre : $pro->nombre . ' <small>(' . $pro->razonsocial . ')</span>';
-            $trs .= '<tr class="clickableRow" onclick="document.forms[\'purchasesForm\'][\'codproveedor\'].value = \''
-                . $pro->codproveedor . '\'; $(\'#findSupplierModal\').modal(\'hide\'); purchasesFormAction(\'set-supplier\', \'0\'); return false;">'
-                . '<td><i class="fa-solid fa-user fa-fw"></i> ' . $name . '</td>'
-                . self::renderNewSupplier($pro)
-                . '</tr>';
-        }
-
         $newSupplierButton = '';
         $newSupplierModal = '';
         if (static::canCreateSupplier(Session::user())) {
@@ -494,11 +555,11 @@ class PurchasesModalHTML
             . '<div class="modal-body p-0">'
             . '<div class="p-3">'
             . '<div class="input-group">'
-            . '<input type="text" id="findSupplierInput" class="form-control" placeholder="' . Tools::trans('search') . '" />'
-            . '<button type="button" class="btn btn-secondary"><i class="fa-solid fa-search"></i></button>'
+            . '<input type="text" id="findSupplierInput" class="form-control" placeholder="' . Tools::trans('search') . '" autocomplete="off" />'
+            . '<button type="button" id="findSupplierBtn" class="btn btn-secondary"><i class="fa-solid fa-search"></i></button>'
             . '</div>'
             . '</div>'
-            . '<table class="table table-hover mb-0">' . $trs . '</table></div>'
+            . '<table class="table table-hover mb-0"><tbody id="findSupplierList">' . static::renderSupplierList() . '</tbody></table></div>'
             . '<div class="modal-footer bg-light">'
             . $newSupplierButton
             . '</div>'

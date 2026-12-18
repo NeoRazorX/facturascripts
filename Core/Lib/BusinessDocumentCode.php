@@ -111,31 +111,31 @@ class BusinessDocumentCode
     {
         switch ($document->modelClassName()) {
             case 'AlbaranCliente':
-                return 'ALB{EJE}{SERIE}{NUM}';
+                return 'ALB{EJE}{SERIE}{0NUM}';
 
             case 'AlbaranProveedor':
-                return 'ALBP{EJE}{SERIE}{NUM}';
+                return 'ALBP{EJE}{SERIE}{0NUM}';
 
             case 'FacturaCliente':
-                return 'F{EJE}{SERIE}{NUM}';
+                return 'F{EJE}{SERIE}{0NUM}';
 
             case 'FacturaProveedor':
-                return 'FP{EJE}{SERIE}{NUM}';
+                return 'FP{EJE}{SERIE}{0NUM}';
 
             case 'PedidoCliente':
-                return 'PED{EJE}{SERIE}{NUM}';
+                return 'PED{EJE}{SERIE}{0NUM}';
 
             case 'PedidoProveedor':
-                return 'PEDP{EJE}{SERIE}{NUM}';
+                return 'PEDP{EJE}{SERIE}{0NUM}';
 
             case 'PresupuestoCliente':
-                return 'PRE{EJE}{SERIE}{NUM}';
+                return 'PRE{EJE}{SERIE}{0NUM}';
 
             case 'PresupuestoProveedor':
-                return 'PREP{EJE}{SERIE}{NUM}';
+                return 'PREP{EJE}{SERIE}{0NUM}';
         }
 
-        return substr(strtoupper($document->modelClassName()), 0, 3) . '{EJE}{SERIE}{NUM}';
+        return substr(strtoupper($document->modelClassName()), 0, 3) . '{EJE}{SERIE}{0NUM}';
     }
 
     public static function setNewCode(BusinessDocument &$document, bool $newNumber = true): void

@@ -85,8 +85,8 @@ class EmailSent extends ModelClass
     public function getAttachments(): array
     {
         // leemos la carpeta de adjuntos
-        $folderPath = NewMail::getAttachmentPath($this->email_from, 'Sent') . $this->uuid;
-        if (false === is_dir(FS_FOLDER . '/' . $folderPath)) {
+        $folderPath = $this->attachmentFolder();
+        if (null === $folderPath) {
             return [];
         }
 
@@ -130,6 +130,20 @@ class EmailSent extends ModelClass
         $this->notification = Tools::noHtml($this->notification);
         $this->subject = Tools::noHtml($this->subject);
 
+        // email_from y uuid forman la ruta de la carpeta de adjuntos: no pueden salir de ella
+        if (false === $this->isSafeEmailFrom()) {
+            Tools::log()->warning('invalid-email-from', ['%email%' => Tools::noHtml($this->email_from)]);
+            return false;
+        } elseif (false === $this->isSafeUuid()) {
+            Tools::log()->warning('invalid-alphanumeric-code', [
+                '%value%' => Tools::noHtml($this->uuid),
+                '%column%' => 'uuid',
+                '%min%' => '1',
+                '%max%' => '13',
+            ]);
+            return false;
+        }
+
         return parent::test();
     }
 
@@ -155,29 +169,71 @@ class EmailSent extends ModelClass
         return false;
     }
 
+    /**
+     * Devuelve la carpeta de adjuntos de este email, relativa a FS_FOLDER, o null si no existe
+     * o si queda fuera de MyFiles/Email. Los registros anteriores a la validación de test()
+     * pueden tener un email_from o un uuid que apunten a otra carpeta.
+     */
+    protected function attachmentFolder(): ?string
+    {
+        if (
+            empty($this->uuid) || empty($this->email_from) ||
+            false === $this->isSafeEmailFrom() || false === $this->isSafeUuid()
+        ) {
+            return null;
+        }
+
+        $folderPath = NewMail::getAttachmentPath($this->email_from, 'Sent') . $this->uuid;
+        $realPath = realpath(FS_FOLDER . '/' . $folderPath);
+        $basePath = realpath(FS_FOLDER . '/MyFiles/Email');
+        if (
+            false === $realPath || false === $basePath || false === is_dir($realPath) ||
+            false === str_starts_with($realPath, $basePath . DIRECTORY_SEPARATOR)
+        ) {
+            return null;
+        }
+
+        return $folderPath;
+    }
+
+    protected function isSafeEmailFrom(): bool
+    {
+        $email = (string)$this->email_from;
+        foreach (['/', '\\', "\0", '..'] as $unsafe) {
+            if (str_contains($email, $unsafe)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    protected function isSafeUuid(): bool
+    {
+        return empty($this->uuid) || 1 === preg_match('/^[A-Za-z0-9_-]{1,13}$/D', (string)$this->uuid);
+    }
+
     protected function onDelete(): void
     {
         // eliminamos los archivos adjuntos si existen, una vez eliminado el registro
-        if ($this->attachment && !empty($this->uuid) && !empty($this->email_from)) {
-            $folderPath = NewMail::getAttachmentPath($this->email_from, 'Sent') . $this->uuid;
+        $folderPath = $this->attachment ? $this->attachmentFolder() : null;
+        if (null !== $folderPath) {
             $fullPath = FS_FOLDER . '/' . $folderPath;
 
-            if (is_dir($fullPath)) {
-                // eliminar todos los archivos del directorio
-                foreach (scandir($fullPath) as $file) {
-                    if ('.' === $file || '..' === $file) {
-                        continue;
-                    }
-
-                    $filePath = $fullPath . '/' . $file;
-                    if (is_file($filePath)) {
-                        unlink($filePath);
-                    }
+            // eliminar todos los archivos del directorio
+            foreach (scandir($fullPath) as $file) {
+                if ('.' === $file || '..' === $file) {
+                    continue;
                 }
 
-                // eliminar el directorio
-                rmdir($fullPath);
+                $filePath = $fullPath . '/' . $file;
+                if (is_file($filePath)) {
+                    unlink($filePath);
+                }
             }
+
+            // eliminar el directorio
+            rmdir($fullPath);
         }
 
         parent::onDelete();

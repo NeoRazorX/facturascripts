@@ -127,6 +127,45 @@ class SalesModalHTML
         return $model->editable ? static::modalClientes($url) . static::modalProductos() : '';
     }
 
+    /**
+     * Devuelve las filas del listado de clientes del modal: los que coinciden con la búsqueda
+     * o, si no se busca nada, los más recientes.
+     */
+    public static function renderCustomerList(string $query = ''): string
+    {
+        $user = Session::user();
+        $permissions = Session::permissions();
+        $query = trim($query);
+        $customers = '' === $query ?
+            static::getClientes($user, $permissions) :
+            static::findClientes($query, $user, $permissions);
+
+        $trs = '';
+        foreach ($customers as $cli) {
+            $name = static::highlight($cli->nombre, $query);
+            if ($cli->nombre !== $cli->razonsocial) {
+                $name .= ' <small>(' . static::highlight($cli->razonsocial, $query) . ')</small>';
+            }
+
+            $trs .= '<tr class="clickableRow" onclick="document.forms[\'salesForm\'][\'codcliente\'].value = \''
+                . $cli->codcliente . '\'; $(\'#findCustomerModal\').modal(\'hide\'); salesFormAction(\'set-customer\', \'0\'); return false;">'
+                . '<td><i class="fa-solid fa-user fa-fw"></i> ' . $name . '</td>'
+                . '<td class="text-end text-nowrap small text-muted">'
+                . static::highlight($cli->cifnif, $query)
+                . '<span class="ms-2">' . static::highlight($cli->codcliente, $query) . '</span>'
+                . '</td>'
+                . self::renderNewCustomer($cli)
+                . '</tr>';
+        }
+
+        if ('' === $trs) {
+            $colspan = 2 + count(self::newCustomerFields());
+            return '<tr><td colspan="' . $colspan . '" class="text-muted">' . Tools::trans('no-data') . '</td></tr>';
+        }
+
+        return $trs;
+    }
+
     public static function renderProductList(): string
     {
         $tbody = '';
@@ -207,28 +246,50 @@ class SalesModalHTML
             . $options . '</select>';
     }
 
+    /**
+     * Devuelve los clientes que coinciden con la búsqueda, con los mismos campos que Cliente::codeModelSearch().
+     *
+     * @return Cliente[]
+     */
+    protected static function findClientes(string $query, User $user, ControllerPermissions $permissions): array
+    {
+        $fields = 'cifnif|codcliente|email|nombre|observaciones|razonsocial|telefono1|telefono2';
+        $where = array_merge(
+            [Where::like($fields, Tools::noHtml(mb_strtolower($query, 'UTF8')))],
+            self::customerWhere($user, $permissions)
+        );
+        return Cliente::all($where, ['LOWER(nombre)' => 'ASC'], 0, 50);
+    }
+
     protected static function getClientes(User $user, ControllerPermissions $permissions): array
     {
         $cacheKey = 'model-Cliente-sales-modal-' . $user->nick;
 
         return Cache::remember($cacheKey, function () use ($user, $permissions) {
-            // ¿El usuario tiene permiso para ver todos los clientes?
-            $showAll = false;
-            foreach (RoleAccess::allFromUser($user->nick, 'EditCliente') as $access) {
-                if (false === $access->onlyownerdata) {
-                    $showAll = true;
-                }
-            }
-
-            // consultamos la base de datos
-            $where = [Where::isNull('fechabaja')];
-            if ($permissions->onlyOwnerData && !$showAll) {
-                // Mantener alineado con OwnerDataTrait/getOwnerFilter si Cliente añade más criterios de propiedad.
-                $where[] = Where::eq('codagente', $user->codagente);
-                $where[] = Where::isNotNull('codagente');
-            }
+            $where = self::customerWhere($user, $permissions);
             return Cliente::all($where, ['fechaalta' => 'DESC', 'LOWER(nombre)' => 'ASC'], 0, 50);
         });
+    }
+
+    /**
+     * Devuelve el texto escapado, con las coincidencias con la búsqueda en negrita.
+     */
+    protected static function highlight(?string $text, string $query): string
+    {
+        $decoded = html_entity_decode($text ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $parts = '' === $query ?
+            false :
+            preg_split('/(' . preg_quote($query, '/') . ')/iu', $decoded, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (false === $parts) {
+            return htmlspecialchars($decoded, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
+
+        $html = '';
+        foreach ($parts as $num => $part) {
+            $escaped = htmlspecialchars($part, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $html .= $num % 2 === 1 ? '<strong>' . $escaped . '</strong>' : $escaped;
+        }
+        return $html;
     }
 
     protected static function html(?string $text): string
@@ -364,18 +425,7 @@ class SalesModalHTML
 
     protected static function modalClientes(string $url): string
     {
-        $trs = '';
         $user = Session::user();
-        $permissions = Session::permissions();
-
-        foreach (static::getClientes($user, $permissions) as $cli) {
-            $name = ($cli->nombre === $cli->razonsocial) ? $cli->nombre : $cli->nombre . ' <small>(' . $cli->razonsocial . ')</span>';
-            $trs .= '<tr class="clickableRow" onclick="document.forms[\'salesForm\'][\'codcliente\'].value = \''
-                . $cli->codcliente . '\'; $(\'#findCustomerModal\').modal(\'hide\'); salesFormAction(\'set-customer\', \'0\'); return false;">'
-                . '<td><i class="fa-solid fa-user fa-fw"></i> ' . $name . '</td>'
-                . self::renderNewCustomer($cli)
-                . '</tr>';
-        }
 
         $newCustomerButton = '';
         $newCustomerModal = '';
@@ -397,11 +447,11 @@ class SalesModalHTML
             . '<div class="modal-body p-0">'
             . '<div class="p-3">'
             . '<div class="input-group">'
-            . '<input type="text" id="findCustomerInput" class="form-control" placeholder="' . Tools::trans('search') . '" />'
-            . '<button type="button" class="btn btn-secondary"><i class="fa-solid fa-search"></i></button>'
+            . '<input type="text" id="findCustomerInput" class="form-control" placeholder="' . Tools::trans('search') . '" autocomplete="off" />'
+            . '<button type="button" id="findCustomerBtn" class="btn btn-secondary"><i class="fa-solid fa-search"></i></button>'
             . '</div>'
             . '</div>'
-            . '<table class="table table-hover mb-0">' . $trs . '</table></div>'
+            . '<table class="table table-hover mb-0"><tbody id="findCustomerList">' . static::renderCustomerList() . '</tbody></table></div>'
             . '<div class="modal-footer bg-light">'
             . $newCustomerButton
             . '</div>'
@@ -490,8 +540,86 @@ class SalesModalHTML
         return false;
     }
 
+    protected static function canCreateProduct(User $user): bool
+    {
+        return $user->can('EditProducto', 'update');
+    }
+
+    protected static function modalNewProduct(): string
+    {
+        $taxOptions = '';
+        $defaultTax = Tools::settings('default', 'codimpuesto');
+        foreach (Impuestos::all() as $tax) {
+            $selected = $tax->codimpuesto === $defaultTax ? ' selected' : '';
+            $taxOptions .= '<option value="' . static::html($tax->codimpuesto) . '"' . $selected . '>'
+                . static::html($tax->descripcion) . '</option>';
+        }
+
+        $familyOptions = '<option value="">------</option>';
+        foreach (Familias::children() as $fam) {
+            $familyOptions .= '<option value="' . static::html($fam->codfamilia) . '">' . static::html($fam->descripcion) . '</option>'
+                . static::subfamilias($fam);
+        }
+
+        $manufacturerOptions = '<option value="">------</option>';
+        foreach (Fabricantes::all() as $man) {
+            $manufacturerOptions .= '<option value="' . static::html($man->codfabricante) . '">'
+                . static::html($man->nombre) . '</option>';
+        }
+
+        return '<div class="modal" id="newProductModal" tabindex="-1" aria-hidden="true">'
+            . '<div class="modal-dialog modal-lg modal-dialog-scrollable">'
+            . '<div class="modal-content">'
+            . '<div class="modal-header">'
+            . '<h5 class="modal-title"><i class="fa-solid fa-cube fa-fw me-1"></i> '
+            . Tools::trans('new-product') . '</h5>'
+            . '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>'
+            . '</div>'
+            . '<div class="modal-body" onkeydown="return newProductKeyDown(event);">'
+            . '<div class="row g-2">'
+            . '<div class="col-sm-6"><label for="newProductReference" class="form-label">' . Tools::trans('reference') . '</label>'
+            . '<input type="text" name="newproduct_referencia" id="newProductReference" class="form-control" maxlength="30"'
+            . ' placeholder="' . Tools::trans('automatic') . '"></div>'
+            . '<div class="col-sm-6"><label for="newProductTax" class="form-label">' . Tools::trans('tax') . '</label>'
+            . '<select name="newproduct_codimpuesto" id="newProductTax" class="form-select" required>' . $taxOptions . '</select></div>'
+            . '<div class="col-12"><label for="newProductDescription" class="form-label">' . Tools::trans('description') . '</label>'
+            . '<textarea name="newproduct_descripcion" id="newProductDescription" class="form-control" rows="2" required></textarea></div>'
+            . '<div class="col-sm-6"><label for="newProductSalePrice" class="form-label">' . Tools::trans('sale-price') . '</label>'
+            . '<input type="number" name="newproduct_precio" id="newProductSalePrice" class="form-control" min="0" step="any"></div>'
+            . '<div class="col-sm-6"><label for="newProductCostPrice" class="form-label">' . Tools::trans('cost-price') . '</label>'
+            . '<input type="number" name="newproduct_coste" id="newProductCostPrice" class="form-control" min="0" step="any"'
+            . ' placeholder="' . Tools::trans('optional') . '"></div>'
+            . '<div class="col-sm-6"><label for="newProductFamily" class="form-label">' . Tools::trans('family') . '</label>'
+            . '<select name="newproduct_codfamilia" id="newProductFamily" class="form-select">' . $familyOptions . '</select></div>'
+            . '<div class="col-sm-6"><label for="newProductManufacturer" class="form-label">' . Tools::trans('manufacturer') . '</label>'
+            . '<select name="newproduct_codfabricante" id="newProductManufacturer" class="form-select">'
+            . $manufacturerOptions . '</select></div>'
+            . '</div>'
+            . '</div>'
+            . '<div class="modal-footer bg-light">'
+            . '<button type="button" class="btn btn-secondary" onclick="return showProductModal();">'
+            . '<i class="fa-solid fa-arrow-left fa-fw"></i> ' . Tools::trans('back') . '</button>'
+            . '<button type="button" class="btn btn-success btn-spin-action" onclick="return createProductFromSales();">'
+            . '<i class="fa-solid fa-save fa-fw"></i> ' . Tools::trans('save') . '</button>'
+            . '</div>'
+            . '</div>'
+            . '</div>'
+            . '</div>';
+    }
+
     protected static function modalProductos(): string
     {
+        $newProductButton = '';
+        $newProductModal = '';
+        if (static::canCreateProduct(Session::user())) {
+            $newProductButton = '<div class="modal-footer bg-light">'
+                . '<button type="button" class="btn w-100 btn-success" onclick="return showNewProductModal();">'
+                . '<i class="fa-solid fa-plus fa-fw"></i> ' . Tools::trans('new-product')
+                . '</button>'
+                . '</div>';
+            $newProductModal = static::modalNewProduct();
+        }
+
         return '<div class="modal" id="findProductModal" tabindex="-1" aria-hidden="true">'
             . '<div class="modal-dialog modal-xl">'
             . '<div class="modal-content">'
@@ -525,9 +653,11 @@ class SalesModalHTML
             . '</div>'
             . '</div>'
             . '<div class="table-responsive" id="findProductList">' . static::renderProductList() . '</div>'
+            . $newProductButton
             . '</div>'
             . '</div>'
-            . '</div>';
+            . '</div>'
+            . $newProductModal;
     }
 
     protected static function orden(): string
@@ -626,6 +756,31 @@ class SalesModalHTML
         }
 
         return "(" . $filter . ")";
+    }
+
+    /**
+     * Filtros comunes del listado de clientes: sin los dados de baja y, si el usuario
+     * solo puede ver sus datos, únicamente los de su agente.
+     *
+     * @return Where[]
+     */
+    private static function customerWhere(User $user, ControllerPermissions $permissions): array
+    {
+        // ¿El usuario tiene permiso para ver todos los clientes?
+        $showAll = false;
+        foreach (RoleAccess::allFromUser($user->nick, 'EditCliente') as $access) {
+            if (false === $access->onlyownerdata) {
+                $showAll = true;
+            }
+        }
+
+        $where = [Where::isNull('fechabaja')];
+        if ($permissions->onlyOwnerData && !$showAll) {
+            // Mantener alineado con OwnerDataTrait/getOwnerFilter si Cliente añade más criterios de propiedad.
+            $where[] = Where::eq('codagente', $user->codagente);
+            $where[] = Where::isNotNull('codagente');
+        }
+        return $where;
     }
 
     /**

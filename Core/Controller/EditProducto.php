@@ -27,6 +27,7 @@ use FacturaScripts\Core\Lib\ExtendedController\ProductImagesTrait;
 use FacturaScripts\Core\Lib\ProductType;
 use FacturaScripts\Core\Model\ProductoImagen;
 use FacturaScripts\Core\Lib\TaxExceptions;
+use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Model\Atributo;
 use FacturaScripts\Dinamic\Model\CodeModel;
@@ -365,20 +366,37 @@ class EditProducto extends EditController
 
     protected function sortImagesAction(): bool
     {
+        $this->setTemplate(false);
+
+        if (false === $this->permissions->allowUpdate) {
+            $this->response->json(['status' => 'error', 'message' => Tools::trans('not-allowed-modify')]);
+            return false;
+        }
+
+        // el token es el del formulario, que se vuelve a usar en cada ordenación: no lo damos por consumido
+        $token = $this->request->input('multireqtoken', '');
+        if (empty($token) || false === $this->multiRequestProtection->validate($token)) {
+            $this->response->json(['status' => 'error', 'message' => Tools::trans('invalid-request')]);
+            return false;
+        }
+
+        $idproducto = $this->request->queryOrInput('code');
         $idsOrdenadas = $this->request->request->getArray('orden', false);
-        if (!empty($idsOrdenadas) && is_array($idsOrdenadas)) {
+        if (!empty($idproducto) && !empty($idsOrdenadas) && is_array($idsOrdenadas)) {
             $orden = 1;
             foreach ($idsOrdenadas as $idImagen) {
+                // solo se ordenan las imágenes del producto abierto
                 $productoImagen = new ProductoImagen();
-                $productoImagen->load($idImagen);
+                if (false === $productoImagen->load($idImagen) || $productoImagen->idproducto != $idproducto) {
+                    continue;
+                }
+
                 $productoImagen->orden = $orden;
                 if ($productoImagen->save()) {
                     $orden++;
                 }
             }
         }
-
-        $this->setTemplate(false);
 
         $this->response->json(['status' => 'ok']);
 

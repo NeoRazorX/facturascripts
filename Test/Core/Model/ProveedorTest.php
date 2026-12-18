@@ -67,6 +67,7 @@ final class ProveedorTest extends TestCase
         $proveedor->telefono2 = '<test>';
         $proveedor->fax = '<test>';
         $proveedor->observaciones = '<test>';
+        $proveedor->regimeniva = '<test>';
         $this->assertTrue($proveedor->save(), 'proveedor-cant-save');
 
         // comprobamos que el html se ha escapado
@@ -77,6 +78,7 @@ final class ProveedorTest extends TestCase
         $this->assertEquals('&lt;test&gt;', $proveedor->telefono2, 'html-not-escaped-on-telefono2');
         $this->assertEquals('&lt;test&gt;', $proveedor->fax, 'html-not-escaped-on-fax');
         $this->assertEquals('&lt;test&gt;', $proveedor->observaciones, 'html-not-escaped-on-observaciones');
+        $this->assertEquals('&lt;test&gt;', $proveedor->regimeniva, 'html-not-escaped-on-regimeniva');
 
         // eliminamos
         $this->assertTrue($proveedor->getDefaultAddress()->delete(), 'contacto-cant-delete');

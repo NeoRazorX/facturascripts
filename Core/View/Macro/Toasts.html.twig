@@ -1,6 +1,18 @@
 <div id="messages-toasts" class="toast-container position-fixed bottom-0 start-50 translate-middle-x p-3" style="z-index: 9999;"></div>
 
 <script>
+    function setAjaxErrorToast(xhr) {
+        // en lugar de mostrar la respuesta cruda del servidor, avisamos según el tipo de error
+        let message = '{{ trans('ajax-error-generic')|e('js') }}';
+        if (xhr.status === 0) {
+            message = '{{ trans('ajax-error-connection')|e('js') }}';
+        } else if (xhr.status >= 500) {
+            message = '{{ trans('ajax-error-server')|e('js') }}';
+        }
+
+        setToast(message, 'danger');
+    }
+
     function setToast(message, style = 'info', title = '', time = 10000) {
         let icon = '';
         let styleBorder = '';

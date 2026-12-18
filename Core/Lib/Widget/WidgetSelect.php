@@ -299,7 +299,7 @@ class WidgetSelect extends BaseWidget
         AssetManager::addCss($route . '/node_modules/select2/dist/css/select2.min.css?v=5');
         AssetManager::addCss($route . '/node_modules/select2-bootstrap-5-theme/dist/select2-bootstrap-5-theme.min.css?v=5');
         AssetManager::addJs($route . '/node_modules/select2/dist/js/select2.min.js?v=5', 2);
-        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetSelect.js?v=8');
+        AssetManager::addJs($route . '/Dinamic/Assets/JS/WidgetSelect.js?v=9');
     }
 
     /**
@@ -609,7 +609,8 @@ class WidgetSelect extends BaseWidget
                 }
             }
 
-            $txt = implode(', ', $array);
+            // los títulos pueden venir de la base de datos sin limpiar
+            $txt = Tools::noHtml(implode(', ', $array));
             if (mb_strlen($txt, 'UTF-8') < 20) {
                 return $txt;
             }
@@ -637,6 +638,7 @@ class WidgetSelect extends BaseWidget
             ];
         }
 
-        return $selected;
+        // el valor o su descripción pueden venir de la base de datos sin limpiar
+        return Tools::noHtml((string)$selected);
     }
 }

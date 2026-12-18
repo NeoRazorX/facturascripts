@@ -162,7 +162,7 @@ abstract class Controller implements ControllerInterface
         AssetManager::clear();
         AssetManager::setAssetsForPage($this->className);
 
-        $this->checkPhpVersion(8.1);
+        $this->checkPhpVersion(8.2);
     }
 
     public function url(): string
@@ -216,6 +216,13 @@ abstract class Controller implements ControllerInterface
         // Establecer el usuario en la sesión actual
         Session::set('user', $user);
         $this->user = $user;
+
+        // Añadimos el usuario a la semilla de generación del token, igual que Base\Controller:
+        // el cierre de sesión valida el token del menú con el nick
+        if (null === $this->multiRequestProtection) {
+            $this->multiRequestProtection = new MultiRequestProtection();
+        }
+        $this->multiRequestProtection->addSeed($user->nick);
 
         return true;
     }
