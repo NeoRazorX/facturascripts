@@ -21,7 +21,6 @@ namespace FacturaScripts\Core\Model\Base;
 
 use FacturaScripts\Core\Lib\RefundReason;
 use FacturaScripts\Core\Tools;
-use FacturaScripts\Core\Where;
 use FacturaScripts\Dinamic\Lib\Accounting\InvoiceToAccounting;
 use FacturaScripts\Dinamic\Lib\ReceiptGenerator;
 use FacturaScripts\Dinamic\Model\Asiento;
@@ -242,18 +241,12 @@ trait InvoiceTrait
         $asiento = $this->getAccountingEntry();
         $relations = [];
         if ($asiento->exists()) {
-            new AttachedFileRelation();
-            $relations = AttachedFileRelation::all([
-                Where::eq('model', $asiento->modelClassName()),
-                Where::eq('modelid|modelcode', $asiento->id())
-            ], ['id' => 'ASC'], 0, 0);
-        }
-
-        // eliminamos el asiento contable
-        $asiento->editable = true;
-        if ($asiento->exists() && false === $asiento->delete()) {
-            Tools::log()->warning('cant-remove-account-entry');
-            return false;
+            $relations = $asiento->getAttachedFiles();
+            $asiento->editable = true;
+            if (false === $asiento->delete()) {
+                Tools::log()->warning('cant-remove-account-entry');
+                return false;
+            }
         }
 
         // creamos un nuevo asiento contable
