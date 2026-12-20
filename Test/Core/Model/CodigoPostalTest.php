@@ -323,47 +323,41 @@ final class CodigoPostalTest extends TestCase
         $this->assertTrue($codigoPostal->delete(), 'codigo-postal-cant-delete');
     }
 
-    public function testDominicanRepublicDataFiles(): void
+    public function testColombiaDataFiles(): void
     {
-        $path = FS_FOLDER . '/Core/Data/Codpais/DOM/';
-        $provinces = [];
-        foreach (CSVImport::readFile($path . 'provincias.csv')->data as $row) {
-            $this->assertSame('DOM', $row['codpais']);
-            $this->assertArrayNotHasKey($row['idprovincia'], $provinces);
-            $provinces[$row['idprovincia']] = $row['codisoprov'];
-        }
-        $this->assertCount(32, $provinces);
-        $this->assertCount(32, array_unique($provinces));
+        // DIVIPOLA incluye 1.103 municipios, 18 áreas no municipalizadas y la isla de San Andrés.
+        [$departments, $cities, $codes, $postalCodes] = $this->checkAddressFiles('COL', 33, 1122, 6);
+        $this->assertEmpty(array_diff_key($cities, $postalCodes));
 
-        $cities = [];
-        $names = [];
-        $municipalities = [];
-        foreach (CSVImport::readFile($path . 'ciudades.csv')->data as $row) {
-            $this->assertArrayHasKey($row['idprovincia'], $provinces);
-            $this->assertArrayNotHasKey($row['idciudad'], $cities);
-            $this->assertNotEmpty($row['ciudad']);
-            $this->assertArrayNotHasKey($row['ciudad'], $names[$row['idprovincia']] ?? []);
-            $names[$row['idprovincia']][$row['ciudad']] = true;
-            $cities[$row['idciudad']] = $row['idprovincia'];
-            if ($row['codeid'] !== '') {
-                $this->assertMatchesRegularExpression('/^[0-9]{4}$/', $row['codeid']);
-                $this->assertStringStartsWith($provinces[$row['idprovincia']], $row['codeid']);
-                $this->assertArrayNotHasKey($row['codeid'], $municipalities);
-                $municipalities[$row['codeid']] = $row['idciudad'];
+        // Los dos primeros dígitos de ambos códigos identifican el departamento.
+        $prefixes = [];
+        foreach ($codes as $cityId => $code) {
+            $this->assertMatchesRegularExpression('/^[0-9]{5}$/', $code);
+            $prefix = substr($code, 0, 2);
+            $provinceId = $cities[$cityId];
+            $prefixes[$provinceId] ??= $prefix;
+            $this->assertSame($prefixes[$provinceId], $prefix);
+        }
+        $this->assertCount(count($departments), array_unique($prefixes));
+        foreach ($postalCodes as $cityId => $numbers) {
+            foreach (array_keys($numbers) as $number) {
+                $this->assertStringStartsWith($prefixes[$cities[$cityId]], (string)$number);
             }
         }
-        $this->assertCount(158, $municipalities);
 
-        $postalCodes = [];
-        foreach (CSVImport::readFile($path . 'codigos_postales.csv')->data as $row) {
-            $this->assertSame('DOM', $row['codpais']);
-            $this->assertMatchesRegularExpression('/^[0-9]{5}$/', $row['number']);
-            $this->assertArrayHasKey($row['idciudad'], $cities);
-            $this->assertSame($cities[$row['idciudad']], $row['idprovincia']);
-            $this->assertArrayNotHasKey($row['number'], $postalCodes[$row['idciudad']] ?? []);
-            $postalCodes[$row['idciudad']][$row['number']] = true;
+        $byDivipola = array_flip($codes);
+        $this->assertArrayHasKey('050001', $postalCodes[$byDivipola['05001']]);
+        $this->assertArrayHasKey('277017', $postalCodes[$byDivipola['27493']]);
+    }
+
+    public function testDominicanRepublicDataFiles(): void
+    {
+        [$provinces, $cities, $codes, $postalCodes] = $this->checkAddressFiles('DOM', 32, 158, 5);
+        foreach ($codes as $cityId => $code) {
+            $this->assertMatchesRegularExpression('/^[0-9]{4}$/', $code);
+            $this->assertStringStartsWith($provinces[$cities[$cityId]], $code);
         }
-        $this->assertEmpty(array_diff($municipalities, array_keys($postalCodes)));
+        $this->assertEmpty(array_diff_key($codes, $postalCodes));
     }
 
     public function testSpainDataFile(): void
@@ -468,5 +462,51 @@ final class CodigoPostalTest extends TestCase
     protected function tearDown(): void
     {
         $this->logErrors();
+    }
+
+    /**
+     * Comprueba las referencias de los CSV y devuelve provincias, ciudades, códigos geográficos
+     * y códigos postales indexados por los identificadores internos de provincia o ciudad.
+     */
+    private function checkAddressFiles(string $country, int $provinceCount, int $codeCount, int $postalLength): array
+    {
+        $path = FS_FOLDER . '/Core/Data/Codpais/' . $country . '/';
+        $provinces = [];
+        foreach (CSVImport::readFile($path . 'provincias.csv')->data as $row) {
+            $this->assertSame($country, $row['codpais']);
+            $this->assertArrayNotHasKey($row['idprovincia'], $provinces);
+            $provinces[$row['idprovincia']] = $row['codisoprov'];
+        }
+        $this->assertCount($provinceCount, $provinces);
+        $this->assertCount($provinceCount, array_unique($provinces));
+
+        $cities = [];
+        $names = [];
+        $codes = [];
+        foreach (CSVImport::readFile($path . 'ciudades.csv')->data as $row) {
+            $this->assertArrayHasKey($row['idprovincia'], $provinces);
+            $this->assertArrayNotHasKey($row['idciudad'], $cities);
+            $this->assertNotEmpty($row['ciudad']);
+            $this->assertArrayNotHasKey($row['ciudad'], $names[$row['idprovincia']] ?? []);
+            $names[$row['idprovincia']][$row['ciudad']] = true;
+            $cities[$row['idciudad']] = $row['idprovincia'];
+            if ($row['codeid'] !== '') {
+                $codes[$row['idciudad']] = $row['codeid'];
+            }
+        }
+        $this->assertCount($codeCount, $codes);
+        $this->assertCount($codeCount, array_unique($codes));
+
+        $postalCodes = [];
+        foreach (CSVImport::readFile($path . 'codigos_postales.csv')->data as $row) {
+            $this->assertSame($country, $row['codpais']);
+            $this->assertMatchesRegularExpression('/^[0-9]{' . $postalLength . '}$/', $row['number']);
+            $this->assertArrayHasKey($row['idciudad'], $cities);
+            $this->assertSame($cities[$row['idciudad']], $row['idprovincia']);
+            $this->assertArrayNotHasKey($row['number'], $postalCodes[$row['idciudad']] ?? []);
+            $postalCodes[$row['idciudad']][$row['number']] = true;
+        }
+
+        return [$provinces, $cities, $codes, $postalCodes];
     }
 }
