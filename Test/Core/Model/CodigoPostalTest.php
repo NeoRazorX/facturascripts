@@ -323,6 +323,49 @@ final class CodigoPostalTest extends TestCase
         $this->assertTrue($codigoPostal->delete(), 'codigo-postal-cant-delete');
     }
 
+    public function testDominicanRepublicDataFiles(): void
+    {
+        $path = FS_FOLDER . '/Core/Data/Codpais/DOM/';
+        $provinces = [];
+        foreach (CSVImport::readFile($path . 'provincias.csv')->data as $row) {
+            $this->assertSame('DOM', $row['codpais']);
+            $this->assertArrayNotHasKey($row['idprovincia'], $provinces);
+            $provinces[$row['idprovincia']] = $row['codisoprov'];
+        }
+        $this->assertCount(32, $provinces);
+        $this->assertCount(32, array_unique($provinces));
+
+        $cities = [];
+        $names = [];
+        $municipalities = [];
+        foreach (CSVImport::readFile($path . 'ciudades.csv')->data as $row) {
+            $this->assertArrayHasKey($row['idprovincia'], $provinces);
+            $this->assertArrayNotHasKey($row['idciudad'], $cities);
+            $this->assertNotEmpty($row['ciudad']);
+            $this->assertArrayNotHasKey($row['ciudad'], $names[$row['idprovincia']] ?? []);
+            $names[$row['idprovincia']][$row['ciudad']] = true;
+            $cities[$row['idciudad']] = $row['idprovincia'];
+            if ($row['codeid'] !== '') {
+                $this->assertMatchesRegularExpression('/^[0-9]{4}$/', $row['codeid']);
+                $this->assertStringStartsWith($provinces[$row['idprovincia']], $row['codeid']);
+                $this->assertArrayNotHasKey($row['codeid'], $municipalities);
+                $municipalities[$row['codeid']] = $row['idciudad'];
+            }
+        }
+        $this->assertCount(158, $municipalities);
+
+        $postalCodes = [];
+        foreach (CSVImport::readFile($path . 'codigos_postales.csv')->data as $row) {
+            $this->assertSame('DOM', $row['codpais']);
+            $this->assertMatchesRegularExpression('/^[0-9]{5}$/', $row['number']);
+            $this->assertArrayHasKey($row['idciudad'], $cities);
+            $this->assertSame($cities[$row['idciudad']], $row['idprovincia']);
+            $this->assertArrayNotHasKey($row['number'], $postalCodes[$row['idciudad']] ?? []);
+            $postalCodes[$row['idciudad']][$row['number']] = true;
+        }
+        $this->assertEmpty(array_diff($municipalities, array_keys($postalCodes)));
+    }
+
     public function testSpainDataFile(): void
     {
         // cargamos las ciudades de España del archivo de datos
