@@ -66,15 +66,33 @@ final class AsientoTest extends TestCase
         $this->assertTrue($entry->save());
         $this->assertSame([], $entry->getLines());
 
+        // apartamos la tabla de adjuntos, si ya existe, para simular que todavía no se ha creado
         $db = new DataBase();
-        $this->assertTrue($db->beginTransaction());
-        try {
-            $this->assertTrue($entry->delete());
-            $this->assertFalse($entry->exists());
-        } finally {
-            $db->rollback();
+        $table = AttachedFileRelation::tableName();
+        $backup = $table . '_test';
+        $renamed = $db->tableExists($table);
+        if ($renamed) {
+            $this->assertTrue($db->exec('ALTER TABLE ' . $table . ' RENAME TO ' . $backup . ';'));
         }
 
+        try {
+            $this->assertFalse($db->tableExists($table));
+            $this->assertTrue($db->beginTransaction());
+            MiniLog::clear('database');
+
+            $this->assertTrue($entry->delete());
+            $this->assertFalse($entry->exists());
+
+            // MySQL no aborta la transacción si falla una consulta, así que comprobamos el log
+            $this->assertEmpty(MiniLog::read('database', ['critical', 'error']));
+        } finally {
+            $db->rollback();
+            if ($renamed) {
+                $db->exec('ALTER TABLE ' . $backup . ' RENAME TO ' . $table . ';');
+            }
+        }
+
+        // el llamador ha deshecho la eliminación
         $this->assertTrue($entry->exists());
         $this->assertTrue($entry->delete());
     }

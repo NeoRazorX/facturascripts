@@ -163,7 +163,8 @@ class Asiento extends ModelClass
     /** @return DinAttachedFileRelation[] */
     public function getAttachedFiles(): array
     {
-        // An invoice can already have opened a transaction when deleting its entry.
+        // al eliminar una factura ya hay una transacción abierta, donde no se pueden crear tablas:
+        // si la tabla todavía no existe, el asiento no tiene archivos adjuntos
         if (empty($this->idasiento) || !self::db()->tableExists(DinAttachedFileRelation::tableName())) {
             return [];
         }
