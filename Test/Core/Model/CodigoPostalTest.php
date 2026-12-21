@@ -175,6 +175,43 @@ final class CodigoPostalTest extends TestCase
         $this->assertTrue($codigoPostal2->delete(), 'second-codigo-postal-cant-delete');
     }
 
+    public function testIsSameCityName(): void
+    {
+        $method = new \ReflectionMethod(CodigoPostal::class, 'isSameCityName');
+
+        // cambios de nombre habituales entre versiones del archivo de datos
+        $same = [
+            ['Zurgena', 'Zurgena'],
+            ['ZURGENA', 'zurgena'],
+            ['Cañiza', 'A Caniza'],
+            ['Medina-Sidonia', 'Medina Sidonia'],
+            ['Torre del Campo', 'Torredelcampo'],
+            ['Palma de Mallorca', 'Palma'],
+            ['Elche (Elx)', 'Elx/Elche'],
+            ['Oso', 'El Oso'],
+            ['Iza', 'Iza/Itza'],
+            ['Benasal', 'Benassal'],
+            ['L&#39;Eliana', "l'Eliana"],
+            ['Don Matías', 'Donmatías'],
+        ];
+        foreach ($same as [$installed, $file]) {
+            $this->assertTrue($method->invoke(null, $installed, $file), $installed . ' != ' . $file);
+        }
+
+        // ciudades distintas, como una creada por el usuario con el identificador de una ciudad nueva del archivo
+        $different = [
+            ['Mi urbanización', 'Oza Cesuras'],
+            ['Santo Domingo Este', 'Santo Domingo Norte'],
+            ['Gea de Albarracín', 'Torres de Albarracín'],
+            ['Teruel', 'Estercuel'],
+            ['', 'Zurgena'],
+            ['Zurgena', ''],
+        ];
+        foreach ($different as [$installed, $file]) {
+            $this->assertFalse($method->invoke(null, $installed, $file), $installed . ' == ' . $file);
+        }
+    }
+
     public function testKeepsLeadingZeros(): void
     {
         // creamos un código postal con ceros a la izquierda
@@ -426,21 +463,38 @@ final class CodigoPostalTest extends TestCase
             ->whereEq('ciudad', 'Zurgena')
             ->whereEq('idciudad', 8140)
             ->count();
-        if ($cities !== 1 || CodigoPostal::count() > 0 || Tools::settings('default', 'codpais') !== 'ESP') {
-            $this->markTestSkipped('Spain cities are not installed or there are zip codes.');
+        if ($cities !== 1 || Tools::settings('default', 'codpais') !== 'ESP') {
+            $this->markTestSkipped('Spain cities are not installed.');
         }
 
-        $total = count(CSVImport::readFile(self::SPAIN_DATA . 'codigos_postales.csv')->data);
+        $rows = CSVImport::readFile(self::SPAIN_DATA . 'codigos_postales.csv')->data;
+        $total = count($rows);
+        $before = CodigoPostal::count();
 
-        // lo hacemos dentro de una transacción para no dejar datos
+        // ciudad del archivo con códigos postales, distinta de la primera
+        $renamedId = 0;
+        foreach ($rows as $row) {
+            if ((int)$row['idciudad'] !== 1) {
+                $renamedId = (int)$row['idciudad'];
+                break;
+            }
+        }
+
+        // lo hacemos dentro de una transacción para no dejar datos, partiendo de la tabla vacía
         $db->beginTransaction();
+        $db->exec('DELETE FROM ' . CodigoPostal::tableName());
 
         // cambiamos de provincia la primera ciudad: sus códigos postales se deben descartar
         $db->exec('UPDATE ' . Ciudad::tableName() . ' SET idprovincia = 1 WHERE idciudad = 1');
 
+        // cambiamos el nombre de otra ciudad, como si fuera una ciudad creada por el usuario
+        // con el identificador que el archivo asigna a otra: también se deben descartar
+        $db->exec('UPDATE ' . Ciudad::tableName() . " SET ciudad = 'Test user city' WHERE idciudad = " . $renamedId);
+
         $first = CodigoPostal::restoreFromDataFile();
         $count = CodigoPostal::count();
         $wrongCity = CodigoPostal::count([Where::eq('idciudad', 1)]);
+        $renamedCity = CodigoPostal::count([Where::eq('idciudad', $renamedId)]);
 
         // al repetir no se añade nada, porque ya existen
         $second = CodigoPostal::restoreFromDataFile();
@@ -448,15 +502,18 @@ final class CodigoPostalTest extends TestCase
 
         $db->rollback();
 
+        $this->assertGreaterThan(0, $renamedId, 'zip-codes-city-to-rename-not-found');
+
         $this->assertIsArray($first, 'zip-codes-data-file-not-found');
         $this->assertGreaterThan(0, $first['discarded'], 'zip-codes-wrong-city-not-discarded');
         $this->assertEquals($total, $first['added'] + $first['discarded'], 'zip-codes-bad-totals');
         $this->assertEquals($first['added'], $count, 'zip-codes-bad-count');
         $this->assertEquals(0, $wrongCity, 'zip-codes-added-to-wrong-city');
+        $this->assertEquals(0, $renamedCity, 'zip-codes-added-to-renamed-city');
         $this->assertEquals(0, $second['added'], 'zip-codes-added-twice');
         $this->assertEquals($first['discarded'], $second['discarded'], 'zip-codes-bad-discarded');
         $this->assertEquals($count, $countAfter, 'zip-codes-duplicated');
-        $this->assertEquals(0, CodigoPostal::count(), 'zip-codes-not-rolled-back');
+        $this->assertEquals($before, CodigoPostal::count(), 'zip-codes-not-rolled-back');
     }
 
     protected function tearDown(): void
