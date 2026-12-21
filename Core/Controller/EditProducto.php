@@ -63,6 +63,14 @@ class EditProducto extends EditController
     }
 
     /**
+     * Devuelve true si el usuario puede acceder a la página sin estar limitado a sus propios datos.
+     */
+    protected function canViewAll(string $pageName): bool
+    {
+        return $this->user->can($pageName) && false === $this->user->can($pageName, 'only-owner-data');
+    }
+
+    /**
      * Load views
      */
     protected function createViews()
@@ -76,8 +84,15 @@ class EditProducto extends EditController
         $this->createViewsProductImages();
         $this->createViewDocFiles();
         $this->createViewsStock();
-        $this->createViewsPedidosClientes();
-        $this->createViewsPedidosProveedores();
+
+        // las líneas no tienen propietario: solo se muestran a quien puede ver todos los pedidos
+        if ($this->canViewAll('EditPedidoCliente')) {
+            $this->createViewsPedidosClientes();
+        }
+        if ($this->canViewAll('EditPedidoProveedor')) {
+            $this->createViewsPedidosProveedores();
+        }
+
         $this->createViewsSuppliers();
     }
 
