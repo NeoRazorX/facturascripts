@@ -114,7 +114,8 @@ function widgetSubaccountSearch(id, selected) {
             if (status === 'abort') {
                 return;
             }
-            alert(msg.status + " " + msg.responseText);
+            console.error('WidgetSubcuenta AJAX error:', msg.status, msg.responseText);
+            setAjaxErrorToast(msg);
         }
     });
 }

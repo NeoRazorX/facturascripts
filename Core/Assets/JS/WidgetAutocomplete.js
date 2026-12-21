@@ -119,15 +119,26 @@ $(document).ready(function () {
                     data: widgetAutocompleteGetData(formId, data, request.term),
                     dataType: "json",
                     success: function (results) {
+                        if (false === Array.isArray(results)) {
+                            console.error('widget-autocomplete: invalid response', results);
+                            setAjaxErrorToast({status: 200});
+                            response([]);
+                            return;
+                        }
+
                         response(results);
                     },
                     error: function (msg, textStatus, errorThrown) {
-                        console.log('widget-autocomplete AJAX ERROR');
-                        console.log('status:', msg.status);
-                        console.log('textStatus:', textStatus);
-                        console.log('errorThrown:', errorThrown);
-                        console.log('responseText:', msg.responseText);
-                        alert(msg.status + " " + msg.responseText);
+                        // siempre hay que responder, o el campo se queda esperando resultados
+                        response([]);
+
+                        // una petición cancelada (al salir de la página, por ejemplo) no es un error
+                        if (textStatus === 'abort') {
+                            return;
+                        }
+
+                        console.error('widget-autocomplete AJAX error:', msg.status, textStatus, errorThrown, msg.responseText);
+                        setAjaxErrorToast(msg);
                     }
                 });
             },

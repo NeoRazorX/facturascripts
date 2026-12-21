@@ -14,7 +14,7 @@ function getValueTypeParent(parent) {
     return '';
 }
 
-function widgetSelectGetData(input, parent) {
+function widgetDatalistGetData(input, parent) {
     let datalist = $('#' + input.attr('list'));
     datalist.html('');
 
@@ -44,7 +44,8 @@ function widgetSelectGetData(input, parent) {
             input.change();
         },
         error: function (msg) {
-            alert(msg.status + " " + msg.responseText);
+            console.error('WidgetDatalist AJAX error:', msg.status, msg.responseText);
+            setAjaxErrorToast(msg);
         }
     });
 }
@@ -60,12 +61,12 @@ $(document).ready(function () {
         let parent = input.closest('form').find('[name="' + parentStr + '"]');
         if (parent.is('select') || ['color', 'datetime-local', 'date', 'time'].includes(parent.attr('type'))) {
             parent.change(function(){
-                widgetSelectGetData(input, parent);
+                widgetDatalistGetData(input, parent);
             });
         } else if (parent.attr('type') === 'hidden') {
             var hiddenInput = document.querySelector("[name='" + parentStr + "']");
             hiddenInput.addEventListener('change', function () {
-                widgetSelectGetData(input, parent);
+                widgetDatalistGetData(input, parent);
             });
 
             let previousValue = hiddenInput.value;
@@ -100,12 +101,12 @@ $(document).ready(function () {
                     return false;
                 }
 
-                widgetSelectGetData(input, parent);
+                widgetDatalistGetData(input, parent);
             });
         }
 
         if (parent.length > 0) {
-            widgetSelectGetData(input, parent);
+            widgetDatalistGetData(input, parent);
         }
     });
 });

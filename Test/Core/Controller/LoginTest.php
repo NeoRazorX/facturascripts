@@ -364,6 +364,70 @@ final class LoginTest extends TestCase
         $this->assertFalse($this->invoke('checkFormToken', [$request, 'admin']));
     }
 
+    public function testLogoutIsIdempotent(): void
+    {
+        $user = $this->getRandomUser();
+        $user->setPassword('test-password-' . bin2hex(random_bytes(4)));
+        $user->newLogkey('127.0.0.1', 'phpunit');
+        $this->assertTrue($user->save());
+        $logkey = $user->logkey;
+
+        try {
+            $controller = new TestableLogin('Login', '/login');
+            $request = new Request([
+                'cookies' => ['fsNick' => $user->nick, 'fsLogkey' => $logkey],
+                'query' => ['action' => 'logout', 'multireqtoken' => $this->newToken($user->nick)],
+            ]);
+
+            // la primera petición cierra la sesión: invalida la logkey, borra las cookies y redirige al login
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+            $this->assertFalse($this->reloadUser($user)->verifyLogkey($logkey));
+            $this->assertSame(1, $controller->cookiesCleared);
+            $this->assertSame(1, $controller->redirects);
+
+            // la misma petición repetida con las cookies aún puestas (doble clic) termina igual, sin avisos
+            Tools::log()->clear();
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+            $this->assertSame(2, $controller->cookiesCleared);
+            $this->assertSame(2, $controller->redirects);
+            $this->assertEmpty(Tools::log()->read('', ['warning', 'error']));
+
+            // y repetida ya sin cookies (recarga, botón atrás) solo redirige al login
+            $request = new Request([
+                'query' => ['action' => 'logout', 'multireqtoken' => $request->query('multireqtoken')],
+            ]);
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+            $this->assertSame(2, $controller->cookiesCleared);
+            $this->assertSame(3, $controller->redirects);
+            $this->assertEmpty(Tools::log()->read('', ['warning', 'error']));
+        } finally {
+            $user->delete();
+        }
+    }
+
+    public function testLogoutWithInvalidTokenKeepsSession(): void
+    {
+        $user = $this->getRandomUser();
+        $user->setPassword('test-password-' . bin2hex(random_bytes(4)));
+        $user->newLogkey('127.0.0.1', 'phpunit');
+        $this->assertTrue($user->save());
+
+        try {
+            // un token sin el nick (CSRF) no cierra la sesión
+            $controller = new TestableLogin('Login', '/login');
+            $request = new Request([
+                'cookies' => ['fsNick' => $user->nick, 'fsLogkey' => $user->logkey],
+                'query' => ['action' => 'logout', 'multireqtoken' => $this->newToken('')],
+            ]);
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+            $this->assertTrue($this->reloadUser($user)->verifyLogkey($user->logkey));
+            $this->assertSame(0, $controller->cookiesCleared);
+            $this->assertSame(0, $controller->redirects);
+        } finally {
+            $user->delete();
+        }
+    }
+
     public function testMissingUserNameDoesNotFail(): void
     {
         $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
@@ -417,6 +481,11 @@ final class LoginTest extends TestCase
         return (new ReflectionMethod(Login::class, $method))->invokeArgs($this->controller, $args);
     }
 
+    private function invokeOn(Login $controller, string $method, array $args)
+    {
+        return (new ReflectionMethod(Login::class, $method))->invokeArgs($controller, $args);
+    }
+
     private function login(string $nick, string $password): void
     {
         $request = new Request([
@@ -455,11 +524,27 @@ final class LoginTest extends TestCase
 
 final class TestableLogin extends Login
 {
+    /** @var int */
+    public $cookiesCleared = 0;
+
     /** @var string */
     public $recoverySecret = '';
+
+    /** @var int */
+    public $redirects = 0;
+
+    protected function clearCookies(Request $request): void
+    {
+        $this->cookiesCleared++;
+    }
 
     protected function getRecoverySecret(): string
     {
         return $this->recoverySecret;
+    }
+
+    protected function redirectToLogin(): void
+    {
+        $this->redirects++;
     }
 }

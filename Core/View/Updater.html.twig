@@ -88,7 +88,15 @@
                             {% for item in fsc.updaterItems %}
                                 <tr class="{{ item.stable ? 'table-success' : 'table-warning' }}">
                                     <td>{{ item.name }}</td>
-                                    <td>{{ item.description }}</td>
+                                    <td>
+                                        {{ item.description }}
+                                        {% for warning in item.warnings %}
+                                            <div class="small text-danger">
+                                                <i class="fa-solid fa-triangle-exclamation fa-fw me-1"
+                                                   aria-hidden="true"></i>{{ warning }}
+                                            </div>
+                                        {% endfor %}
+                                    </td>
                                     <td class="text-end">
                                         {% if item.mincore > fsc.getCoreVersion() %}
                                             {{ trans('requires-core', {'%version%': item.mincore}) }}

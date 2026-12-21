@@ -121,8 +121,10 @@ class CodigoPostal extends ModelClass
     /**
      * Añade los códigos postales del archivo de datos del país predeterminado que todavía
      * no existen. No modifica ni elimina los existentes. Se descartan los códigos cuya
-     * ciudad no existe o no pertenece a la provincia indicada en el archivo, porque en esa
-     * instalación los identificadores de las ciudades no coinciden con los del archivo.
+     * ciudad no existe, no pertenece a la provincia indicada en el archivo o tiene un nombre
+     * distinto al del archivo de ciudades, porque en esa instalación los identificadores de
+     * las ciudades no coinciden con los del archivo. Por ejemplo, una ciudad creada por el
+     * usuario puede tener el identificador que el archivo asigna a una ciudad nueva.
      *
      * @return array|null ['added' => int, 'discarded' => int], o null si no hay archivo de datos
      */
@@ -133,11 +135,22 @@ class CodigoPostal extends ModelClass
             return null;
         }
 
-        // provincia de cada ciudad instalada
+        // provincia y nombre de cada ciudad instalada
         $provinces = [];
-        $sqlCities = 'SELECT idciudad, idprovincia FROM ' . Ciudad::tableName();
+        $names = [];
+        $sqlCities = 'SELECT idciudad, idprovincia, ciudad FROM ' . Ciudad::tableName();
         foreach (self::db()->select($sqlCities) as $row) {
             $provinces[(int)$row['idciudad']] = (int)$row['idprovincia'];
+            $names[(int)$row['idciudad']] = (string)$row['ciudad'];
+        }
+
+        // nombre de cada ciudad en el archivo de datos
+        $fileNames = [];
+        $citiesPath = CSVImport::getTableFilePath(Ciudad::tableName());
+        if (false === empty($citiesPath)) {
+            foreach (CSVImport::readFile($citiesPath)->data as $row) {
+                $fileNames[(int)($row['idciudad'] ?? 0)] = (string)($row['ciudad'] ?? '');
+            }
         }
 
         // países instalados
@@ -158,6 +171,8 @@ class CodigoPostal extends ModelClass
                 || false === isset($countries[$codpais])
                 || false === isset($provinces[$idciudad])
                 || $provinces[$idciudad] !== $idprovincia
+                || false === isset($fileNames[$idciudad])
+                || false === static::isSameCityName($names[$idciudad], $fileNames[$idciudad])
             ) {
                 $discarded++;
                 continue;
@@ -222,6 +237,51 @@ class CodigoPostal extends ModelClass
         }
 
         return parent::url($type, $list);
+    }
+
+    /**
+     * Indica si el nombre de la ciudad instalada corresponde al del archivo de datos.
+     * Se admiten los cambios habituales entre versiones del archivo: mayúsculas, tildes,
+     * espacios, guiones o apóstrofos, el artículo o una parte de los nombres compuestos
+     * y bilingües (Palma de Mallorca y Palma, Elche y Elx/Elche) y variantes ortográficas
+     * próximas, con una o dos letras de diferencia (Benasal y Benassal).
+     *
+     * @param string $installed nombre de la ciudad instalada
+     * @param string $file nombre de la ciudad en el archivo de datos
+     *
+     * @return bool
+     */
+    protected static function isSameCityName(string $installed, string $file): bool
+    {
+        $installed = Tools::slug((string)Tools::fixHtml($installed), ' ');
+        $file = Tools::slug((string)Tools::fixHtml($file), ' ');
+        if ('' === $installed || '' === $file) {
+            return false;
+        }
+
+        // iguales sin espacios ni signos
+        $joinedInstalled = str_replace(' ', '', $installed);
+        $joinedFile = str_replace(' ', '', $file);
+        if ($joinedInstalled === $joinedFile) {
+            return true;
+        }
+
+        // todas las palabras significativas de un nombre están en el otro
+        $significant = function (string $name): array {
+            return array_values(array_filter(explode(' ', $name), function (string $word): bool {
+                return strlen($word) >= 3;
+            }));
+        };
+        $wordsInstalled = $significant($installed);
+        $wordsFile = $significant($file);
+        $contained = empty(array_diff($wordsInstalled, $wordsFile)) || empty(array_diff($wordsFile, $wordsInstalled));
+        if ($contained && !empty($wordsInstalled) && !empty($wordsFile)) {
+            return true;
+        }
+
+        // variantes ortográficas próximas: una o dos letras de diferencia, según la longitud
+        $maxDistance = min(strlen($joinedInstalled), strlen($joinedFile)) >= 6 ? 2 : 1;
+        return levenshtein($joinedInstalled, $joinedFile) <= $maxDistance;
     }
 
     protected function saveUpdate(): bool

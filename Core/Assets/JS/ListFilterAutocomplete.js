@@ -77,10 +77,26 @@ $(document).ready(function () {
                     data: listFilterAutocompleteGetData(formId, data, request.term),
                     dataType: "json",
                     success: function (results) {
+                        if (false === Array.isArray(results)) {
+                            console.error('filter-autocomplete: invalid response', results);
+                            setAjaxErrorToast({status: 200});
+                            response([]);
+                            return;
+                        }
+
                         response(results);
                     },
-                    error: function (msg) {
-                        alert(msg.status + " " + msg.responseText);
+                    error: function (msg, textStatus, errorThrown) {
+                        // siempre hay que responder, o el campo se queda esperando resultados
+                        response([]);
+
+                        // una petición cancelada (al salir de la página, por ejemplo) no es un error
+                        if (textStatus === 'abort') {
+                            return;
+                        }
+
+                        console.error('filter-autocomplete AJAX error:', msg.status, textStatus, errorThrown, msg.responseText);
+                        setAjaxErrorToast(msg);
                     }
                 });
             },

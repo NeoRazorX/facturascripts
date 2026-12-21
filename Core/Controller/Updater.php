@@ -335,6 +335,9 @@ class Updater extends Controller
             if ($http->saveAs(Tools::folder($item['filename']))) {
                 Tools::log()->notice('download-completed');
                 $this->updaterItems[$key]['downloaded'] = true;
+                if ($item['id'] != Forja::CORE_PROJECT_ID) {
+                    $this->updaterItems[$key]['warnings'] = self::getUpdateWarnings($item['filename']);
+                }
                 break;
             }
 
@@ -454,7 +457,8 @@ class Updater extends Controller
                 'url' => self::UPDATE_CORE_URL . '/' . Forja::CORE_PROJECT_ID . '/' . $build['version'],
                 'version' => $build['version'],
                 'mincore' => 0,
-                'maxcore' => 0
+                'maxcore' => 0,
+                'warnings' => []
             ];
 
             if ($build['stable']) {
@@ -510,7 +514,8 @@ class Updater extends Controller
                 'url' => self::UPDATE_CORE_URL . '/' . $id . '/' . $build['version'],
                 'version' => $build['version'],
                 'mincore' => $build['mincore'],
-                'maxcore' => $build['maxcore']
+                'maxcore' => $build['maxcore'],
+                'warnings' => self::getUpdateWarnings($fileName)
             ];
 
             if ($build['stable']) {
@@ -523,6 +528,43 @@ class Updater extends Controller
         }
 
         return [];
+    }
+
+    /**
+     * Devuelve los avisos de la actualización ya descargada de un plugin: si no es compatible
+     * o requiere plugins o extensiones de PHP que no tenemos.
+     */
+    private static function getUpdateWarnings(string $fileName): array
+    {
+        $zipPath = Tools::folder($fileName);
+        if (false === file_exists($zipPath)) {
+            return [];
+        }
+
+        $plugin = Plugin::getFromZip($zipPath);
+        if (null === $plugin) {
+            return [];
+        }
+
+        $warnings = [];
+        if (false === $plugin->compatible) {
+            $warnings[] = $plugin->compatibilityDescription();
+        }
+
+        $enabledPlugins = Plugins::enabled();
+        foreach ($plugin->require as $require) {
+            if (false === in_array($require, $enabledPlugins)) {
+                $warnings[] = Tools::trans('plugin-needed', ['%pluginName%' => $require]);
+            }
+        }
+
+        foreach ($plugin->require_php as $require) {
+            if (false === extension_loaded($require)) {
+                $warnings[] = Tools::trans('php-extension-needed', ['%extension%' => $require]);
+            }
+        }
+
+        return $warnings;
     }
 
     private function notWritableFolders(): array

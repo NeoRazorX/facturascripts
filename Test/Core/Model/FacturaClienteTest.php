@@ -28,6 +28,8 @@ use FacturaScripts\Core\Lib\ProductType;
 use FacturaScripts\Core\Lib\RefundReason;
 use FacturaScripts\Core\Lib\RegimenIVA;
 use FacturaScripts\Core\Lib\Vies;
+use FacturaScripts\Core\Model\AttachedFile;
+use FacturaScripts\Core\Model\AttachedFileRelation;
 use FacturaScripts\Core\Model\Ejercicio;
 use FacturaScripts\Core\Model\FacturaCliente;
 use FacturaScripts\Core\Model\ReciboCliente;
@@ -303,6 +305,71 @@ final class FacturaClienteTest extends TestCase
         // eliminamos
         $this->assertTrue($invoice->delete(), 'cant-delete-invoice');
         $this->assertFalse($updEntry->exists(), 'deleted-accounting-entry-still-found');
+        $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($customer->delete(), 'cant-delete-customer');
+    }
+
+    public function testUpdatedAccountingEntryKeepsAttachedFiles(): void
+    {
+        // creamos el cliente
+        $customer = $this->getRandomCustomer();
+        $this->assertTrue($customer->save(), 'cant-create-customer');
+
+        // creamos la factura
+        $invoice = new FacturaCliente();
+        $invoice->setSubject($customer);
+        $this->assertTrue($invoice->save(), 'cant-create-invoice');
+
+        // añadimos una línea
+        $firstLine = $invoice->getNewLine();
+        $firstLine->cantidad = 1;
+        $firstLine->pvpunitario = self::PRODUCT1_PRICE;
+        $this->assertTrue($firstLine->save(), 'cant-save-first-line');
+
+        // recalculamos
+        $lines = $invoice->getLines();
+        $this->assertTrue(Calculator::calculate($invoice, $lines, true), 'cant-update-invoice');
+        $entry = $invoice->getAccountingEntry();
+        $this->assertTrue($entry->exists(), 'accounting-entry-not-found');
+
+        // adjuntamos un archivo al asiento
+        $name = 'asiento_' . $entry->idasiento . '_invoice.jpeg';
+        $source = FS_FOLDER . '/Test/__files/xss_img_src_onerror_alert(123).jpeg';
+        $this->assertTrue(copy($source, FS_FOLDER . '/MyFiles/' . $name), 'file-not-copied');
+
+        $file = new AttachedFile();
+        $file->path = $name;
+        $this->assertTrue($file->save(), 'file-cant-save');
+
+        $relation = new AttachedFileRelation();
+        $relation->idfile = $file->idfile;
+        $relation->model = $entry->modelClassName();
+        $relation->modelid = $entry->id();
+        $relation->modelcode = (string)$entry->id();
+        $relation->observations = 'Test';
+        $this->assertTrue($relation->save(), 'relation-cant-save');
+
+        // aplicamos un descuento para modificar el total de la factura, lo que regenera el asiento
+        $invoice->dtopor1 = 50;
+        Calculator::calculate($invoice, $lines, false);
+        $this->assertTrue($invoice->save(), 'cant-update-invoice-discount');
+        $newEntry = $invoice->getAccountingEntry();
+        $this->assertTrue($newEntry->exists(), 'updated-accounting-entry-not-found');
+        $this->assertNotEquals($entry->idasiento, $newEntry->idasiento, 'accounting-entry-not-regenerated');
+
+        // el archivo ya no está relacionado con el asiento anterior, sino con el nuevo
+        $whereModel = Where::eq('model', $entry->modelClassName());
+        $this->assertEquals(0, AttachedFileRelation::count([$whereModel, Where::eq('modelid', $entry->idasiento)]));
+        $newRelations = AttachedFileRelation::all([$whereModel, Where::eq('modelid', $newEntry->idasiento)]);
+        $this->assertCount(1, $newRelations, 'attached-file-not-moved');
+        $this->assertEquals($file->idfile, $newRelations[0]->idfile, 'bad-attached-file');
+        $this->assertEquals('Test', $newRelations[0]->observations, 'bad-observations');
+        $this->assertEquals((string)$newEntry->idasiento, $newRelations[0]->modelcode, 'bad-modelcode');
+
+        // eliminamos
+        $this->assertTrue($invoice->delete(), 'cant-delete-invoice');
+        $this->assertFalse($newRelations[0]->exists(), 'relation-not-deleted');
+        $this->assertTrue($file->delete(), 'file-cant-delete');
         $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
         $this->assertTrue($customer->delete(), 'cant-delete-customer');
     }

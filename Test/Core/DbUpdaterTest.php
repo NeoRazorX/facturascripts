@@ -443,6 +443,85 @@ final class DbUpdaterTest extends TestCase
         }
     }
 
+    public function testCreateTableDefersForeignKeyToMissingTable(): void
+    {
+        if (false === Tools::config('db_foreign_keys')) {
+            $this->markTestSkipped('Foreign keys are disabled.');
+        }
+
+        $parent = 'test_fk_parent';
+        $child = 'test_fk_child';
+        DbUpdater::dropTable($child);
+        DbUpdater::dropTable($parent);
+
+        // creamos la tabla hija antes de que exista la tabla a la que apunta su clave ajena
+        $created = DbUpdater::createTable($child, $this->foreignKeyChildStructure());
+        $this->assertTrue($created, 'child-table-not-created');
+        $this->assertTrue($this->db()->tableExists($child), 'child-table-not-exists');
+        $this->assertSame(0, $this->countForeignKeys($child), 'foreign-key-not-deferred');
+
+        // no se vuelve a comprobar en esta ejecución, pero no queda guardada como comprobada
+        $this->assertTrue(DbUpdater::isTableChecked($child), 'child-table-checked-again');
+        $this->assertNotContains($child, $this->savedTables(), 'deferred-table-saved');
+
+        // creamos la tabla padre
+        $created = DbUpdater::createTable($parent, $this->foreignKeyParentStructure());
+        $this->assertTrue($created, 'parent-table-not-created');
+
+        // en la siguiente comprobación se añade la clave ajena pendiente
+        DbUpdater::rebuild();
+        $updated = DbUpdater::updateTable($child, $this->foreignKeyChildStructure());
+        $this->assertTrue($updated, 'child-table-not-updated');
+        $this->assertSame(1, $this->countForeignKeys($child), 'foreign-key-not-added');
+        $this->assertContains($child, $this->savedTables(), 'child-table-not-saved');
+
+        // eliminamos
+        $this->assertTrue(DbUpdater::dropTable($child), 'child-table-not-dropped');
+        $this->assertTrue(DbUpdater::dropTable($parent), 'parent-table-not-dropped');
+    }
+
+    public function testUpdateTableDefersForeignKeyToMissingTable(): void
+    {
+        if (false === Tools::config('db_foreign_keys')) {
+            $this->markTestSkipped('Foreign keys are disabled.');
+        }
+
+        $parent = 'test_fk_parent';
+        $child = 'test_fk_child';
+        DbUpdater::dropTable($child);
+        DbUpdater::dropTable($parent);
+
+        // creamos la tabla hija sin la clave ajena
+        $structure = $this->foreignKeyChildStructure();
+        unset($structure['constraints']['ca_test_fk_child_parent']);
+        $created = DbUpdater::createTable($child, $structure);
+        $this->assertTrue($created, 'child-table-not-created');
+        $this->assertContains($child, $this->savedTables(), 'child-table-not-saved');
+
+        // añadimos la clave ajena (como haría un plugin) cuando la otra tabla todavía no existe
+        DbUpdater::rebuild();
+        $updated = DbUpdater::updateTable($child, $this->foreignKeyChildStructure());
+        $this->assertTrue($updated, 'child-table-not-updated');
+        $this->assertSame(0, $this->countForeignKeys($child), 'foreign-key-not-deferred');
+        $this->assertTrue(DbUpdater::isTableChecked($child), 'child-table-checked-again');
+        $this->assertNotContains($child, $this->savedTables(), 'deferred-table-saved');
+
+        // creamos la tabla padre
+        $created = DbUpdater::createTable($parent, $this->foreignKeyParentStructure());
+        $this->assertTrue($created, 'parent-table-not-created');
+
+        // en la siguiente comprobación se añade la clave ajena pendiente
+        DbUpdater::rebuild();
+        $updated = DbUpdater::updateTable($child, $this->foreignKeyChildStructure());
+        $this->assertTrue($updated, 'child-table-not-updated-again');
+        $this->assertSame(1, $this->countForeignKeys($child), 'foreign-key-not-added');
+        $this->assertContains($child, $this->savedTables(), 'child-table-not-saved-again');
+
+        // eliminamos
+        $this->assertTrue(DbUpdater::dropTable($child), 'child-table-not-dropped');
+        $this->assertTrue(DbUpdater::dropTable($parent), 'parent-table-not-dropped');
+    }
+
     private function countChangeLog(): int
     {
         $file = Tools::folder('MyFiles', DbUpdater::CHANGELOG_FILE);
@@ -453,6 +532,18 @@ final class DbUpdaterTest extends TestCase
         return count(json_decode(file_get_contents($file), true) ?? []);
     }
 
+    private function countForeignKeys(string $table_name): int
+    {
+        $count = 0;
+        foreach ($this->db()->getConstraints($table_name) as $constraint) {
+            if ($constraint['type'] === 'FOREIGN KEY') {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
     private function db(): DataBase
     {
         if (null === $this->db) {
@@ -460,6 +551,47 @@ final class DbUpdaterTest extends TestCase
         }
 
         return $this->db;
+    }
+
+    private function foreignKeyChildStructure(): array
+    {
+        return [
+            'columns' => [
+                'id' => ['name' => 'id', 'type' => 'serial', 'null' => 'NO', 'default' => null, 'rename' => ''],
+                'idparent' => ['name' => 'idparent', 'type' => 'integer', 'null' => 'YES', 'default' => '', 'rename' => ''],
+            ],
+            'constraints' => [
+                'test_fk_child_pkey' => ['name' => 'test_fk_child_pkey', 'constraint' => 'PRIMARY KEY (id)'],
+                'ca_test_fk_child_parent' => [
+                    'name' => 'ca_test_fk_child_parent',
+                    'constraint' => 'FOREIGN KEY (idparent) REFERENCES test_fk_parent (id) ON DELETE CASCADE ON UPDATE CASCADE',
+                ],
+            ],
+            'indexes' => [],
+        ];
+    }
+
+    private function foreignKeyParentStructure(): array
+    {
+        return [
+            'columns' => [
+                'id' => ['name' => 'id', 'type' => 'serial', 'null' => 'NO', 'default' => null, 'rename' => ''],
+            ],
+            'constraints' => [
+                'test_fk_parent_pkey' => ['name' => 'test_fk_parent_pkey', 'constraint' => 'PRIMARY KEY (id)'],
+            ],
+            'indexes' => [],
+        ];
+    }
+
+    private function savedTables(): array
+    {
+        $file = Tools::folder('MyFiles', DbUpdater::FILE_NAME);
+        if (false === file_exists($file)) {
+            return [];
+        }
+
+        return json_decode(file_get_contents($file), true) ?? [];
     }
 
     protected function tearDown(): void

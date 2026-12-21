@@ -161,7 +161,14 @@
     <script>
         $(document).ready(function () {
             if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) == false) {
-                $("input:visible,textarea:visible").filter(":not([readonly='readonly']):not([disabled='disabled']):not([type='hidden']):not([type='checkbox']):not([type='radio'])").first().focus();
+                // ponemos el foco en el primer campo editable, solo si ya se ve sin hacer scroll
+                const firstInput = $("input:visible,textarea:visible").filter(":not([readonly='readonly']):not([disabled='disabled']):not([type='hidden']):not([type='checkbox']):not([type='radio'])").first();
+                if (firstInput.length > 0) {
+                    const rect = firstInput[0].getBoundingClientRect();
+                    if (rect.top >= 0 && rect.bottom <= window.innerHeight) {
+                        firstInput.focus();
+                    }
+                }
             }
         });
     </script>

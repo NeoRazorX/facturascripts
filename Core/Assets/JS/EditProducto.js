@@ -59,7 +59,8 @@ $(document).ready(function () {
                         }
                     },
                     error: function (msg) {
-                        alert(msg.status + " " + msg.responseText);
+                        console.error('EditProducto AJAX error:', msg.status, msg.responseText);
+                        setAjaxErrorToast(msg);
                     }
                 });
             }
