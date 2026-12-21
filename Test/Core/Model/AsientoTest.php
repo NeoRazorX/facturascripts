@@ -20,6 +20,7 @@
 namespace FacturaScripts\Test\Core\Model;
 
 use Closure;
+use FacturaScripts\Core\Base\DataBase;
 use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Model\Asiento;
 use FacturaScripts\Core\Model\AttachedFile;
@@ -56,6 +57,26 @@ final class AsientoTest extends TestCase
         self::setDefaultSettings();
         self::installAccountingPlan();
         self::removeTaxRegularization();
+    }
+
+    public function testDeleteInsideCallerTransactionBeforeUsingAttachments(): void
+    {
+        $entry = new Asiento();
+        $entry->concepto = 'Test';
+        $this->assertTrue($entry->save());
+        $this->assertSame([], $entry->getLines());
+
+        $db = new DataBase();
+        $this->assertTrue($db->beginTransaction());
+        try {
+            $this->assertTrue($entry->delete());
+            $this->assertFalse($entry->exists());
+        } finally {
+            $db->rollback();
+        }
+
+        $this->assertTrue($entry->exists());
+        $this->assertTrue($entry->delete());
     }
 
     public function testCreate(): void
