@@ -120,10 +120,6 @@ class Asiento extends ModelClass
             return false;
         }
 
-        // onDeleteBefore() consulta los archivos adjuntos dentro de la transacción,
-        // donde no se pueden crear tablas: nos aseguramos de que ya exista
-        new DinAttachedFileRelation();
-
         // las partidas y las relaciones con archivos adjuntos se eliminan en onDeleteBefore()
         if (false === parent::delete()) {
             return false;
@@ -162,6 +158,21 @@ class Asiento extends ModelClass
         }
 
         return $this->editable || $this->getOriginal('editable');
+    }
+
+    /** @return DinAttachedFileRelation[] */
+    public function getAttachedFiles(): array
+    {
+        // al eliminar una factura ya hay una transacción abierta, donde no se pueden crear tablas:
+        // si la tabla todavía no existe, el asiento no tiene archivos adjuntos
+        if (empty($this->idasiento) || !self::db()->tableExists(DinAttachedFileRelation::tableName())) {
+            return [];
+        }
+
+        return DinAttachedFileRelation::all([
+            Where::eq('model', $this->modelClassName()),
+            Where::eq('modelid|modelcode', $this->id())
+        ], ['id' => 'ASC'], 0, 0);
     }
 
     /**
@@ -402,11 +413,7 @@ class Asiento extends ModelClass
 
         // eliminamos las relaciones con archivos adjuntos para que no queden huérfanas.
         // Los archivos se conservan en la biblioteca
-        $where = [
-            Where::eq('model', $this->modelClassName()),
-            Where::eq('modelid|modelcode', $this->id())
-        ];
-        foreach (DinAttachedFileRelation::all($where, [], 0, 0) as $relation) {
+        foreach ($this->getAttachedFiles() as $relation) {
             if (false === $relation->delete()) {
                 return false;
             }
