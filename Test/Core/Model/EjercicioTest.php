@@ -139,13 +139,10 @@ final class EjercicioTest extends TestCase
         $ej2->fechafin = '2095-12-31';
         $this->assertTrue($ej2->save(), 'exercise-2-should-save');
 
-        // creamos empresas hasta tener una con idempresa de dos cifras
-        $empresas = [];
-        do {
-            $empresa = $this->getRandomCompany();
-            $this->assertTrue($empresa->save());
-            $empresas[] = $empresa;
-        } while ($empresa->idempresa < 10);
+        // creamos una empresa con idempresa de dos cifras
+        $empresa = $this->getRandomCompany();
+        $empresa->idempresa = max(10, (int)$empresa->newCode());
+        $this->assertTrue($empresa->save(), 'company-should-save');
 
         // loadFromDate crea el ejercicio con un código válido de 4 caracteres
         $ej3 = new Ejercicio();
@@ -158,9 +155,7 @@ final class EjercicioTest extends TestCase
         $this->assertTrue($ej3->delete());
         $this->assertTrue($ej2->delete());
         $this->assertTrue($ej1->delete());
-        foreach (array_reverse($empresas) as $item) {
-            $this->assertTrue($item->delete());
-        }
+        $this->assertTrue($empresa->delete());
     }
 
     // Comprobar que al crear un ejercicio automáticamente hereda la longitud
