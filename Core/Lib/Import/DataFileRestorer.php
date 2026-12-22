@@ -25,8 +25,9 @@ use FacturaScripts\Core\Tools;
 
 /**
  * Añade a una tabla los registros de su archivo de datos (Core/Data) que todavía no existen,
- * comparándolos por su identificador. No modifica ni elimina los registros existentes. Los que
- * no se pueden añadir se devuelven con el motivo, para poder informar al usuario.
+ * comparándolos por su identificador o, si el archivo no lo trae, por su valor único. No modifica
+ * ni elimina los registros existentes. Los que no se pueden añadir se devuelven con el motivo,
+ * para poder informar al usuario.
  */
 class DataFileRestorer
 {
@@ -47,6 +48,9 @@ class DataFileRestorer
 
     /** Motivo: la base de datos no ha aceptado el registro. */
     public const DISCARD_REJECTED = 'rejected';
+
+    /** Motivo: no existe, pero hay otro con un nombre parecido que no está en el archivo y puede ser el mismo. */
+    public const DISCARD_SIMILAR = 'similar';
 
     /**
      * Indica si el nombre instalado corresponde al del archivo de datos. Se admiten los
@@ -96,7 +100,12 @@ class DataFileRestorer
     /**
      * Restaura los registros que faltan. Si el modelo no depende de otro (los países), basta con
      * que exista el identificador; si depende de otro, también se comprueba que el registro con
-     * ese identificador sea el mismo, por su nombre y por el registro del que depende.
+     * ese identificador sea el mismo, por su nombre y por el registro del que depende. Tampoco se
+     * añade si el mismo padre tiene un registro con un nombre parecido que no está en el archivo,
+     * porque suele ser el mismo con el nombre de una versión anterior.
+     *
+     * Hay archivos sin la columna del identificador (las ciudades de la mayoría de países). En ese
+     * caso se comparan por la columna única y se insertan sin identificador, que asigna la base de datos.
      *
      * @param ModelClass $model modelo a restaurar
      * @param string $nameColumn columna con el nombre
@@ -107,8 +116,8 @@ class DataFileRestorer
      *
      * @return array|null null si no hay archivo de datos, o ['added' => int, 'discarded' => int, 'error' => bool
      * (la base de datos ha fallado y no se ha añadido nada), 'details' => array (los descartados: ['reason' =>
-     * string (constante DISCARD_*), 'id' => string, 'name' => string, 'parent' => string, 'found' => array
-     * (registros existentes relacionados: id, name y parent)])]
+     * string (constante DISCARD_*), 'id' => string (vacío si el archivo no lo trae), 'name' => string,
+     * 'parent' => string, 'found' => array (registros existentes relacionados: id, name y parent)])]
      */
     public static function restore(
         ModelClass $model,
@@ -135,9 +144,13 @@ class DataFileRestorer
             }
         }
 
+        $data = CSVImport::readFile($filePath)->data;
+        $hasId = array_key_exists($idColumn, reset($data) ?: []);
+        $inFile = self::matched($data, $installed, $byUnique, $idColumn, $nameColumn, $uniqueColumn, $parentColumn);
+
         $rows = [];
         $details = [];
-        foreach (CSVImport::readFile($filePath)->data as $row) {
+        foreach ($data as $row) {
             $id = trim((string)($row[$idColumn] ?? ''));
             $name = trim((string)($row[$nameColumn] ?? ''));
             $parent = '' === $parentColumn ? '' : trim((string)($row[$parentColumn] ?? ''));
@@ -145,8 +158,11 @@ class DataFileRestorer
 
             $found = [];
             $sameUnique = '' === $unique ? null : $byUnique[$parent . '|' . $unique] ?? null;
-            if ('' === $id || '' === $name) {
+            if ('' === $name || ($hasId ? '' === $id : '' === $unique)) {
                 $reason = self::DISCARD_INVALID_ROW;
+            } elseif (false === $hasId && null !== $sameUnique) {
+                // el archivo no trae identificadores y ya existe
+                continue;
             } elseif (isset($installed[$id]) && ('' === $parentColumn || (string)$sameUnique === $id)) {
                 // ya existe
                 continue;
@@ -160,12 +176,7 @@ class DataFileRestorer
                 }
 
                 // puede que exista con otro identificador y un nombre parecido
-                $found = array_filter(
-                    $byParent[$parent] ?? [],
-                    function ($other) use ($installed, $name): bool {
-                        return self::isSameName($installed[$other]['name'], $name);
-                    }
-                );
+                $found = self::similar($name, $byParent[$parent] ?? [], $installed, $inFile);
                 if (empty($found)) {
                     // en otro padre solo vale el mismo nombre, porque uno parecido suele ser otro registro
                     $reason = self::normalize($installed[$id]['name']) === self::normalize($name)
@@ -177,9 +188,18 @@ class DataFileRestorer
                 }
             } elseif ('' !== $parentColumn && false === isset($parents[$parent])) {
                 $reason = self::DISCARD_MISSING_PARENT;
+            } elseif (
+                '' !== $parentColumn
+                && !empty($similar = self::similar($name, $byParent[$parent] ?? [], $installed, $inFile))
+            ) {
+                $reason = self::DISCARD_SIMILAR;
+                $found = $similar;
             } else {
-                // lo añadimos a los índices para detectar también los repetidos dentro del archivo
+                // lo añadimos a los índices para detectar también los repetidos dentro del archivo; si
+                // no hay identificador usamos una clave provisional, que no coincide con ninguno
+                $id = $hasId ? $id : 'new-' . count($rows);
                 $rows[$id] = $row;
+                $inFile[$id] = true;
                 $installed[$id] = ['name' => $name, 'parent' => $parent, 'unique' => $unique];
                 $byParent[$parent][] = $id;
                 if ('' !== $unique) {
@@ -209,8 +229,13 @@ class DataFileRestorer
         if (false === $error && false === empty($rows)) {
             // comprobamos cuáles se han añadido, porque las inserciones ignoran los conflictos
             $saved = self::installed($model, $nameColumn, $uniqueColumn, $parentColumn);
+            $savedUnique = [];
+            foreach ($saved as $item) {
+                $savedUnique[$item['parent'] . '|' . $item['unique']] = true;
+            }
             foreach ($rows as $id => $row) {
-                if (isset($saved[$id])) {
+                $key = $installed[$id]['parent'] . '|' . $installed[$id]['unique'];
+                if ($hasId ? isset($saved[$id]) : isset($savedUnique[$key])) {
                     $added++;
                     continue;
                 }
@@ -218,7 +243,7 @@ class DataFileRestorer
                 $parent = $installed[$id]['parent'];
                 $details[] = [
                     'reason' => self::DISCARD_REJECTED,
-                    'id' => (string)$id,
+                    'id' => $hasId ? (string)$id : '',
                     'name' => $installed[$id]['name'],
                     'parent' => (string)($fileParents[$parent] ?? $parents[$parent] ?? $parent),
                     'found' => []
@@ -259,6 +284,9 @@ class DataFileRestorer
                 return $db->var2str('' === $value || 'NULL' === $value ? null : $value);
             }, $columns)) . ',' . $db->var2str(Tools::dateTime()) . ')';
         }
+
+        // si las filas no traen identificador lo asigna la secuencia, que en postgresql puede estar atrasada
+        $db->updateSequence($table, $model->getModelFields());
 
         $newTransaction = false === $db->inTransaction() && $db->beginTransaction();
         foreach (array_chunk($values, 1000) as $chunk) {
@@ -310,6 +338,48 @@ class DataFileRestorer
     }
 
     /**
+     * Devuelve los registros instalados que tienen su propia fila en el archivo de datos: el mismo
+     * valor único, o el mismo identificador y un nombre parecido, siempre dentro del mismo padre.
+     *
+     * @param array $data filas del archivo de datos
+     * @param array $installed registros instalados, por identificador
+     * @param array $byUnique identificador de cada registro instalado, por padre y valor único
+     * @param string $idColumn
+     * @param string $nameColumn
+     * @param string $uniqueColumn
+     * @param string $parentColumn
+     *
+     * @return array lista con los identificadores como clave
+     */
+    private static function matched(
+        array $data,
+        array $installed,
+        array $byUnique,
+        string $idColumn,
+        string $nameColumn,
+        string $uniqueColumn,
+        string $parentColumn
+    ): array {
+        $items = [];
+        foreach ($data as $row) {
+            $id = trim((string)($row[$idColumn] ?? ''));
+            $parent = '' === $parentColumn ? '' : trim((string)($row[$parentColumn] ?? ''));
+            $sameUnique = $byUnique[$parent . '|' . self::normalize((string)($row[$uniqueColumn] ?? ''))] ?? null;
+            if (null !== $sameUnique) {
+                $items[$sameUnique] = true;
+            } elseif (
+                isset($installed[$id])
+                && $installed[$id]['parent'] === $parent
+                && self::isSameName($installed[$id]['name'], (string)($row[$nameColumn] ?? ''))
+            ) {
+                $items[$id] = true;
+            }
+        }
+
+        return $items;
+    }
+
+    /**
      * Normaliza un valor único para compararlo sin mayúsculas ni tildes, como hace MySQL.
      *
      * @param string $value
@@ -319,5 +389,23 @@ class DataFileRestorer
     private static function normalize(string $value): string
     {
         return strtolower(Tools::ascii(trim((string)Tools::fixHtml($value))));
+    }
+
+    /**
+     * Devuelve los registros con un nombre parecido, sin contar los que tienen su propia fila en el
+     * archivo de datos: si están los dos en el archivo, son registros distintos (Píñar y El Pinar).
+     *
+     * @param string $name nombre en el archivo de datos
+     * @param array $ids identificadores de los registros del mismo padre
+     * @param array $installed registros instalados, por identificador
+     * @param array $inFile registros con su propia fila en el archivo, con el identificador como clave
+     *
+     * @return array identificadores de los registros parecidos
+     */
+    private static function similar(string $name, array $ids, array $installed, array $inFile): array
+    {
+        return array_filter($ids, function ($id) use ($name, $installed, $inFile): bool {
+            return false === isset($inFile[$id]) && self::isSameName($installed[$id]['name'], $name);
+        });
     }
 }

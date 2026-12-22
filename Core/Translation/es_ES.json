@@ -1715,6 +1715,7 @@
     "restore-discarded-missing-parent": "%num% registros no se han añadido porque el país o la provincia a la que pertenecen no existe o no coincide con la del archivo: %list%",
     "restore-discarded-other-parent": "%num% registros ya existen, pero en un país o una provincia distinta (registro del archivo → registro existente): %list%",
     "restore-discarded-rejected": "%num% registros no se han añadido porque la base de datos no los ha aceptado: %list%",
+    "restore-discarded-similar": "%num% registros no se han añadido para no duplicarlos, porque ya existe otro con un nombre parecido que no está en el archivo de datos. Compruebe si son el mismo (registro del archivo → registro existente): %list%",
     "restoring-notifications": "Restaurando notificaciones",
     "result": "Resultado",
     "retention": "Retención",

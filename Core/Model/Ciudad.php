@@ -40,14 +40,14 @@ class Ciudad extends ModelClass
     /** @var string Nombre alternativo o alias de la ciudad. */
     public $alias;
 
-    /** @var string Fecha y hora de creación de la ciudad. */
-    public $creation_date;
-
     /** @var string Nombre de la ciudad. */
     public $ciudad;
 
     /** @var string Código geográfico identificativo de la ciudad. */
     public $codeid;
+
+    /** @var string Fecha y hora de creación de la ciudad. */
+    public $creation_date;
 
     /** @var int Identificador único de la ciudad. */
     public $idciudad;
@@ -129,9 +129,10 @@ class Ciudad extends ModelClass
 
     /**
      * Añade las ciudades del archivo de datos del país predeterminado que todavía no existen,
-     * según su identificador. No modifica ni elimina las existentes. No se añaden aquellas cuya
-     * provincia no existe o no es la misma que en el archivo de provincias, cuyo identificador
-     * usa otra ciudad o que ya existen con otro identificador.
+     * según su identificador o, si el archivo no lo trae, según su nombre y su provincia. No
+     * modifica ni elimina las existentes. No se añaden aquellas cuya provincia no existe o no es la
+     * misma que en el archivo de provincias, cuyo identificador usa otra ciudad, que ya existen con
+     * otro identificador o cuyo nombre se parece al de otra de su provincia que no está en el archivo.
      *
      * @return array|null ver DataFileRestorer::restore(); null si no hay archivo de datos
      */

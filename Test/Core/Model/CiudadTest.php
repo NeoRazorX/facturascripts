@@ -219,6 +219,79 @@ final class CiudadTest extends TestCase
         $this->assertSame('Teruel', $details['1']['parent']);
     }
 
+    public function testRestoreFromDataFileSimilar(): void
+    {
+        $db = new DataBase();
+        $installed = $db->select("SELECT * FROM ciudades WHERE idciudad = 8140 AND ciudad = 'Zurgena'");
+        if (empty($installed) || Tools::settings('default', 'codpais') !== 'ESP') {
+            $this->markTestSkipped('Spain cities are not installed.');
+        }
+
+        // La Zaida está con el nombre y el identificador de una versión anterior del archivo, y falta Píñar,
+        // que se parece a El Pinar, de la misma provincia, pero los dos están en el archivo
+        $db->beginTransaction();
+        $zaida = $db->select("SELECT * FROM ciudades WHERE ciudad = 'La Zaida'");
+        $db->exec("UPDATE ciudades SET idciudad = 99999, ciudad = 'Zaida' WHERE ciudad = 'La Zaida'");
+        $db->exec("DELETE FROM ciudades WHERE ciudad = 'Píñar' AND idprovincia = 18");
+        $result = Ciudad::restoreFromDataFile();
+        $restored = $db->select("SELECT * FROM ciudades WHERE ciudad = 'Píñar' AND idprovincia = 18");
+        $duplicated = $db->select("SELECT * FROM ciudades WHERE ciudad = 'La Zaida'");
+        $db->rollback();
+        (new Ciudad())->clearCache();
+
+        $this->assertCount(1, $zaida);
+        $this->assertSame(1, $result['added']);
+        $this->assertCount(1, $restored);
+        $this->assertSame([], $duplicated);
+        $this->assertSame(1, $result['discarded']);
+        $this->assertSame(DataFileRestorer::DISCARD_SIMILAR, $result['details'][0]['reason']);
+        $this->assertSame('La Zaida', $result['details'][0]['name']);
+        $this->assertSame('99999', $result['details'][0]['found'][0]['id']);
+        $this->assertSame('Zaida', $result['details'][0]['found'][0]['name']);
+    }
+
+    public function testRestoreFromDataFileWithoutId(): void
+    {
+        // el archivo de ciudades de México no tiene la columna idciudad: se restaura en una tabla vacía
+        $db = new DataBase();
+        $codpais = Tools::settings('default', 'codpais');
+        $db->beginTransaction();
+        $db->exec('DELETE FROM provincias');
+        (new Provincia())->clearCache();
+        Tools::settingsSet('default', 'codpais', 'MEX');
+        try {
+            $provinces = Provincia::restoreFromDataFile();
+            $first = Ciudad::restoreFromDataFile();
+            $second = Ciudad::restoreFromDataFile();
+
+            // falta una ciudad y otra tiene un nombre parecido
+            $db->exec("DELETE FROM ciudades WHERE ciudad = 'Abasolo' AND idprovincia = 11");
+            $db->exec("UPDATE ciudades SET ciudad = 'Acacoyagua' WHERE ciudad = 'Acacoyagua Municipality'");
+            $third = Ciudad::restoreFromDataFile();
+            $restored = $db->select("SELECT * FROM ciudades WHERE ciudad = 'Abasolo' AND idprovincia = 11");
+            $total = $db->select('SELECT COUNT(*) AS num FROM ciudades');
+        } finally {
+            Tools::settingsSet('default', 'codpais', $codpais);
+            $db->rollback();
+            (new Ciudad())->clearCache();
+            (new Provincia())->clearCache();
+        }
+
+        $this->assertSame(32, $provinces['added']);
+        $this->assertSame([], $first['details'], 'cities-discarded');
+        $this->assertSame(937, $first['added']);
+        $this->assertSame(0, $second['added']);
+        $this->assertSame(0, $second['discarded']);
+
+        $this->assertSame(1, $third['added']);
+        $this->assertCount(1, $restored);
+        $this->assertSame(937, (int)$total[0]['num']);
+        $this->assertSame(1, $third['discarded']);
+        $this->assertSame(DataFileRestorer::DISCARD_SIMILAR, $third['details'][0]['reason']);
+        $this->assertSame('', $third['details'][0]['id']);
+        $this->assertSame('Acacoyagua', $third['details'][0]['found'][0]['name']);
+    }
+
     protected function tearDown(): void
     {
         $this->logErrors();

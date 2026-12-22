@@ -191,12 +191,15 @@ class ListPais extends ListController
             DataFileRestorer::DISCARD_MISSING_PARENT => 100,
             DataFileRestorer::DISCARD_OTHER_PARENT => 100,
             DataFileRestorer::DISCARD_ID_IN_USE => 100,
+            DataFileRestorer::DISCARD_SIMILAR => 100,
             DataFileRestorer::DISCARD_REJECTED => 100,
             DataFileRestorer::DISCARD_DUPLICATED => 10,
             DataFileRestorer::DISCARD_INVALID_ROW => 10
         ];
+        // el identificador puede estar vacío, porque hay archivos que no lo traen
         $label = function (array $item): string {
-            return $item['name'] . ('' === $item['parent'] ? '' : ' (' . $item['parent'] . ')') . ' #' . $item['id'];
+            return $item['name'] . ('' === $item['parent'] ? '' : ' (' . $item['parent'] . ')')
+                . ('' === $item['id'] ? '' : ' #' . $item['id']);
         };
         foreach ($limits as $reason => $limit) {
             $details = array_filter($result['details'], function (array $detail) use ($reason): bool {
