@@ -20,6 +20,7 @@
 namespace FacturaScripts\Core\Model;
 
 use FacturaScripts\Core\Lib\Import\CSVImport;
+use FacturaScripts\Core\Lib\Import\DataFileRestorer;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
@@ -143,8 +144,8 @@ class CodigoPostal extends ModelClass
      *
      * El detalle de los descartes viene en 'details', con un elemento por ciudad del archivo.
      *
-     * @return array|null ['added' => int, 'discarded' => int, 'details' => array], o null si no
-     * hay archivo de datos. Ver explainDiscarded() para el formato de 'details'
+     * @return array|null ['added' => int, 'discarded' => int, 'details' => array, 'error' => bool
+     * (la base de datos ha fallado y no se ha añadido nada)], o null si no hay archivo de datos. Ver explainDiscarded() para el formato de 'details'
      */
     public static function restoreFromDataFile(): ?array
     {
@@ -232,14 +233,14 @@ class CodigoPostal extends ModelClass
                 if ($newTransaction) {
                     self::db()->rollback();
                 }
-                return ['added' => 0, 'discarded' => $discarded + count($values), 'details' => $details];
+                return ['added' => 0, 'discarded' => $discarded + count($values), 'details' => $details, 'error' => true];
             }
         }
         if ($newTransaction) {
             self::db()->commit();
         }
 
-        return ['added' => static::count() - $before, 'discarded' => $discarded, 'details' => $details];
+        return ['added' => static::count() - $before, 'discarded' => $discarded, 'details' => $details, 'error' => false];
     }
 
     public static function tableName(): string
@@ -363,11 +364,8 @@ class CodigoPostal extends ModelClass
     }
 
     /**
-     * Indica si el nombre de la ciudad instalada corresponde al del archivo de datos.
-     * Se admiten los cambios habituales entre versiones del archivo: mayúsculas, tildes,
-     * espacios, guiones o apóstrofos, el artículo o una parte de los nombres compuestos
-     * y bilingües (Palma de Mallorca y Palma, Elche y Elx/Elche) y variantes ortográficas
-     * próximas, con una o dos letras de diferencia (Benasal y Benassal).
+     * Indica si el nombre de la ciudad instalada corresponde al del archivo de datos,
+     * admitiendo los cambios habituales entre versiones. Ver DataFileRestorer::isSameName().
      *
      * @param string $installed nombre de la ciudad instalada
      * @param string $file nombre de la ciudad en el archivo de datos
@@ -376,35 +374,7 @@ class CodigoPostal extends ModelClass
      */
     protected static function isSameCityName(string $installed, string $file): bool
     {
-        $installed = Tools::slug((string)Tools::fixHtml($installed), ' ');
-        $file = Tools::slug((string)Tools::fixHtml($file), ' ');
-        if ('' === $installed || '' === $file) {
-            return false;
-        }
-
-        // iguales sin espacios ni signos
-        $joinedInstalled = str_replace(' ', '', $installed);
-        $joinedFile = str_replace(' ', '', $file);
-        if ($joinedInstalled === $joinedFile) {
-            return true;
-        }
-
-        // todas las palabras significativas de un nombre están en el otro
-        $significant = function (string $name): array {
-            return array_values(array_filter(explode(' ', $name), function (string $word): bool {
-                return strlen($word) >= 3;
-            }));
-        };
-        $wordsInstalled = $significant($installed);
-        $wordsFile = $significant($file);
-        $contained = empty(array_diff($wordsInstalled, $wordsFile)) || empty(array_diff($wordsFile, $wordsInstalled));
-        if ($contained && !empty($wordsInstalled) && !empty($wordsFile)) {
-            return true;
-        }
-
-        // variantes ortográficas próximas: una o dos letras de diferencia, según la longitud
-        $maxDistance = min(strlen($joinedInstalled), strlen($joinedFile)) >= 6 ? 2 : 1;
-        return levenshtein($joinedInstalled, $joinedFile) <= $maxDistance;
+        return DataFileRestorer::isSameName($installed, $file);
     }
 
     protected function saveUpdate(): bool

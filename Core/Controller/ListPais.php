@@ -20,10 +20,14 @@
 namespace FacturaScripts\Core\Controller;
 
 use FacturaScripts\Core\Lib\ExtendedController\ListController;
+use FacturaScripts\Core\Lib\Import\DataFileRestorer;
 use FacturaScripts\Core\Request;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Dinamic\Lib\Import\CSVImport;
+use FacturaScripts\Dinamic\Model\Ciudad;
 use FacturaScripts\Dinamic\Model\CodigoPostal;
+use FacturaScripts\Dinamic\Model\Pais;
+use FacturaScripts\Dinamic\Model\Provincia;
 
 /**
  * Controlador para listar los elementos del modelo Pais
@@ -40,6 +44,29 @@ class ListPais extends ListController
         $data['title'] = 'countries';
         $data['icon'] = 'fa-solid fa-globe-americas';
         return $data;
+    }
+
+    /**
+     * Añade el botón para restaurar los registros del archivo de datos, solo para administradores
+     * y si hay archivo para el país predeterminado.
+     *
+     * @param string $viewName
+     * @param string $tableName tabla cuyo archivo de datos se restaura
+     * @param string $action
+     */
+    protected function addRestoreButton(string $viewName, string $tableName, string $action): void
+    {
+        if (false === $this->user->admin || empty(CSVImport::getTableFilePath($tableName))) {
+            return;
+        }
+
+        $this->tab($viewName)->addButton([
+            'action' => $action,
+            'color' => 'warning',
+            'confirm' => true,
+            'icon' => 'fa-solid fa-trash-restore',
+            'label' => 'restore'
+        ]);
     }
 
     protected function createViews()
@@ -60,6 +87,8 @@ class ListPais extends ListController
             ->addSearchFields(['ciudad', 'alias'])
             ->addFilterAutocomplete('idprovincia', 'province', 'idprovincia', 'provincias', 'idprovincia', 'provincia')
             ->setSettings('btnNew', false);
+
+        $this->addRestoreButton($viewName, Ciudad::tableName(), 'restore-cities');
     }
 
     protected function createViewsCountries(string $viewName = 'ListPais'): void
@@ -69,6 +98,8 @@ class ListPais extends ListController
             ->addOrderBy(['nombre'], 'name', 1)
             ->addOrderBy(['codiso'], 'codiso')
             ->addSearchFields(['nombre', 'codiso', 'codpais', 'alias']);
+
+        $this->addRestoreButton($viewName, Pais::tableName(), 'restore-countries');
     }
 
     protected function createViewsDivisas(string $viewName = 'ListDivisa'): void
@@ -98,6 +129,8 @@ class ListPais extends ListController
             ->addSearchFields(['provincia', 'codisoprov', 'alias'])
             ->addFilterAutocomplete('codpais', 'country', 'codpais', 'paises', 'codpais', 'nombre')
             ->setSettings('btnNew', false);
+
+        $this->addRestoreButton($viewName, Provincia::tableName(), 'restore-provinces');
     }
 
     protected function createViewsZipCodes(string $viewName = 'ListCodigoPostal'): void
@@ -112,16 +145,7 @@ class ListPais extends ListController
             ->addFilterAutocomplete('idprovincia', 'province', 'idprovincia', 'provincias', 'idprovincia', 'provincia')
             ->addFilterAutocomplete('idciudad', 'city', 'idciudad', 'ciudades', 'idciudad', 'ciudad');
 
-        // botón para añadir los códigos postales del archivo de datos, si lo hay para el país predeterminado
-        if ($this->user->admin && false === empty(CSVImport::getTableFilePath(CodigoPostal::tableName()))) {
-            $this->tab($viewName)->addButton([
-                'action' => 'restore-zip-codes',
-                'color' => 'warning',
-                'confirm' => true,
-                'icon' => 'fa-solid fa-trash-restore',
-                'label' => 'restore'
-            ]);
-        }
+        $this->addRestoreButton($viewName, CodigoPostal::tableName(), 'restore-zip-codes');
     }
 
     /**
@@ -131,11 +155,69 @@ class ListPais extends ListController
      */
     protected function execPreviousAction($action)
     {
-        if ($action === 'restore-zip-codes') {
-            $this->restoreZipCodesAction();
+        switch ($action) {
+            case 'restore-cities':
+                $this->restoreAction(Ciudad::class);
+                break;
+
+            case 'restore-countries':
+                $this->restoreAction(Pais::class);
+                break;
+
+            case 'restore-provinces':
+                $this->restoreAction(Provincia::class);
+                break;
+
+            case 'restore-zip-codes':
+                $this->restoreAction(CodigoPostal::class);
+                break;
         }
 
         return parent::execPreviousAction($action);
+    }
+
+    /**
+     * Avisa de los países, provincias o ciudades del archivo de datos que no se han podido añadir:
+     * el total y, para cada motivo, cuántos son y cuáles.
+     *
+     * @param array $result resultado de DataFileRestorer::restore()
+     */
+    protected function logDiscardedRecords(array $result): void
+    {
+        Tools::log()->warning('restore-discarded', ['%num%' => $result['discarded']]);
+
+        // número máximo de registros a mostrar por motivo
+        $limits = [
+            DataFileRestorer::DISCARD_MISSING_PARENT => 100,
+            DataFileRestorer::DISCARD_OTHER_PARENT => 100,
+            DataFileRestorer::DISCARD_ID_IN_USE => 100,
+            DataFileRestorer::DISCARD_REJECTED => 100,
+            DataFileRestorer::DISCARD_DUPLICATED => 10,
+            DataFileRestorer::DISCARD_INVALID_ROW => 10
+        ];
+        $label = function (array $item): string {
+            return $item['name'] . ('' === $item['parent'] ? '' : ' (' . $item['parent'] . ')') . ' #' . $item['id'];
+        };
+        foreach ($limits as $reason => $limit) {
+            $details = array_filter($result['details'], function (array $detail) use ($reason): bool {
+                return $detail['reason'] === $reason;
+            });
+            if (empty($details)) {
+                continue;
+            }
+
+            $items = [];
+            foreach (array_slice($details, 0, $limit) as $detail) {
+                $found = implode(' / ', array_map($label, $detail['found']));
+                $items[] = $label($detail) . ('' === $found ? '' : ' → ' . $found);
+            }
+
+            $more = count($details) - count($items);
+            Tools::log()->warning('restore-discarded-' . $reason, [
+                '%num%' => count($details),
+                '%list%' => implode('; ', $items) . ($more > 0 ? '… (+' . $more . ')' : '')
+            ]);
+        }
     }
 
     /**
@@ -189,7 +271,12 @@ class ListPais extends ListController
         }
     }
 
-    protected function restoreZipCodesAction(): void
+    /**
+     * Añade los registros del archivo de datos que faltan e informa del resultado.
+     *
+     * @param string $modelClass clase del modelo, con el método restoreFromDataFile()
+     */
+    protected function restoreAction(string $modelClass): void
     {
         if (false === $this->user->admin) {
             Tools::log()->warning('not-allowed-modify');
@@ -201,15 +288,22 @@ class ListPais extends ListController
             return;
         }
 
-        $result = CodigoPostal::restoreFromDataFile();
+        $result = $modelClass::restoreFromDataFile();
         if (null === $result) {
             Tools::log()->warning('no-data');
             return;
         }
 
-        Tools::log()->notice('items-added-correctly', ['%num%' => $result['added']]);
+        if ($result['error']) {
+            Tools::log()->error('record-save-error');
+        } else {
+            Tools::log()->notice('items-added-correctly', ['%num%' => $result['added']]);
+        }
+
         if ($result['discarded'] > 0) {
-            $this->logDiscardedZipCodes($result);
+            $modelClass === CodigoPostal::class
+                ? $this->logDiscardedZipCodes($result)
+                : $this->logDiscardedRecords($result);
         }
     }
 }

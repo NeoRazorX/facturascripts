@@ -19,7 +19,10 @@
 
 namespace FacturaScripts\Test\Core\Model;
 
+use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\Lib\Import\DataFileRestorer;
 use FacturaScripts\Core\Model\Ciudad;
+use FacturaScripts\Core\Model\Provincia;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use FacturaScripts\Test\Traits\RandomDataTrait;
@@ -168,6 +171,52 @@ final class CiudadTest extends TestCase
         $this->assertTrue($province1->delete());
         $this->assertTrue($province2->delete());
         $this->assertTrue($country->delete());
+    }
+
+    public function testRestoreFromDataFile(): void
+    {
+        $db = new DataBase();
+        $installed = $db->select("SELECT * FROM ciudades WHERE idciudad = 8140 AND ciudad = 'Zurgena'");
+        if (empty($installed) || Tools::settings('default', 'codpais') !== 'ESP') {
+            $this->markTestSkipped('Spain cities are not installed.');
+        }
+
+        // dentro de una transacción, para no dejar datos
+        $db->beginTransaction();
+        $first = Ciudad::restoreFromDataFile();
+
+        // la ciudad 1 (Teruel) falta, la 2 (Segovia) está en otra provincia y el identificador de la 8140 lo usa otra
+        $db->exec('DELETE FROM ciudades WHERE idciudad = 1');
+        $db->exec('UPDATE ciudades SET idprovincia = 1 WHERE idciudad = 2');
+        $db->exec("UPDATE ciudades SET ciudad = 'Test Yolandia' WHERE idciudad = 8140");
+        $second = Ciudad::restoreFromDataFile();
+        $restored = $db->select('SELECT * FROM ciudades WHERE idciudad = 1');
+
+        // la provincia de la ciudad 1 ya no es la del archivo, así que no se puede añadir
+        $db->exec('DELETE FROM ciudades WHERE idciudad = 1');
+        $db->exec("UPDATE provincias SET provincia = 'Test Yolandia' WHERE idprovincia = 44");
+        (new Provincia())->clearCache();
+        $third = Ciudad::restoreFromDataFile();
+        $db->rollback();
+        (new Ciudad())->clearCache();
+        (new Provincia())->clearCache();
+
+        $this->assertSame([], $first['details'], 'cities-discarded');
+        $this->assertFalse($second['error']);
+        $this->assertSame(1, $second['added']);
+        $this->assertSame('Ababuj', $restored[0]['ciudad']);
+        $this->assertSame(2, $second['discarded']);
+
+        $details = array_column($second['details'], null, 'id');
+        $this->assertSame(DataFileRestorer::DISCARD_OTHER_PARENT, $details['2']['reason']);
+        $this->assertSame('Segovia', $details['2']['parent']);
+        $this->assertSame(DataFileRestorer::DISCARD_ID_IN_USE, $details['8140']['reason']);
+        $this->assertSame('Test Yolandia', $details['8140']['found'][0]['name']);
+
+        $details = array_column($third['details'], null, 'id');
+        $this->assertSame(0, $third['added']);
+        $this->assertSame(DataFileRestorer::DISCARD_MISSING_PARENT, $details['1']['reason']);
+        $this->assertSame('Teruel', $details['1']['parent']);
     }
 
     protected function tearDown(): void
