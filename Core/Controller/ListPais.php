@@ -138,6 +138,57 @@ class ListPais extends ListController
         return parent::execPreviousAction($action);
     }
 
+    /**
+     * Avisa de los códigos postales descartados al restaurar: el total y, para cada motivo,
+     * cuántos son y qué ciudades y provincias están afectadas.
+     *
+     * @param array $result resultado de CodigoPostal::restoreFromDataFile()
+     */
+    protected function logDiscardedZipCodes(array $result): void
+    {
+        Tools::log()->warning('zip-codes-discarded', ['%num%' => $result['discarded']]);
+
+        // número máximo de ciudades a mostrar por motivo: si solo cambia el identificador bastan unos ejemplos
+        $limits = [
+            CodigoPostal::DISCARD_MISSING_PROVINCE => 100,
+            CodigoPostal::DISCARD_MISSING_CITY => 100,
+            CodigoPostal::DISCARD_OTHER_PROVINCE => 100,
+            CodigoPostal::DISCARD_DIFFERENT_ID => 10,
+            CodigoPostal::DISCARD_INVALID_ROW => 10
+        ];
+        foreach ($limits as $reason => $limit) {
+            $details = array_values(array_filter($result['details'], function (array $detail) use ($reason): bool {
+                return $detail['reason'] === $reason;
+            }));
+            if (empty($details)) {
+                continue;
+            }
+
+            $items = [];
+            foreach (array_slice($details, 0, $limit) as $detail) {
+                $item = $detail['ciudad'] . ' (' . $detail['provincia'] . ')';
+                if ($reason === CodigoPostal::DISCARD_DIFFERENT_ID) {
+                    $found = array_map(function (array $city): string {
+                        return $city['ciudad'] . ' #' . $city['idciudad'];
+                    }, $detail['found']);
+                    $item .= ' #' . $detail['idciudad'] . ' → ' . implode(' / ', $found);
+                } elseif ($reason === CodigoPostal::DISCARD_OTHER_PROVINCE) {
+                    $item .= ' → ' . implode(' / ', array_unique(array_column($detail['found'], 'provincia')));
+                } elseif ($reason === CodigoPostal::DISCARD_INVALID_ROW) {
+                    $item = trim($detail['ciudad'] . ' #' . $detail['idciudad']);
+                }
+                $items[] = $item;
+            }
+
+            $more = count($details) - count($items);
+            Tools::log()->warning('zip-codes-discarded-' . $reason, [
+                '%num%' => array_sum(array_column($details, 'codes')),
+                '%cities%' => count($details),
+                '%list%' => implode('; ', $items) . ($more > 0 ? '… (+' . $more . ')' : '')
+            ]);
+        }
+    }
+
     protected function restoreZipCodesAction(): void
     {
         if (false === $this->user->admin) {
@@ -158,7 +209,7 @@ class ListPais extends ListController
 
         Tools::log()->notice('items-added-correctly', ['%num%' => $result['added']]);
         if ($result['discarded'] > 0) {
-            Tools::log()->warning('zip-codes-discarded', ['%num%' => $result['discarded']]);
+            $this->logDiscardedZipCodes($result);
         }
     }
 }
