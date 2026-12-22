@@ -48,40 +48,48 @@ final class EditFacturaRefundTest extends TestCase
         self::setDefaultSettings();
     }
 
+    public function testRefundFreeLineOfPaidCustomerInvoice(): void
+    {
+        $this->checkPaidRefund($this->getRandomCustomerInvoice(), $this->getCustomerController(), true);
+    }
+
+    public function testRefundFreeLineOfPaidSupplierInvoice(): void
+    {
+        $this->checkPaidRefund($this->getRandomSupplierInvoice(), $this->getSupplierController(), true);
+    }
+
     public function testRefundPaidCustomerInvoice(): void
     {
-        $controller = new class ('EditFacturaCliente') extends EditFacturaCliente {
-            public function exec(): bool
-            {
-                $this->response = new Response();
-                return $this->newRefundAction();
-            }
-        };
-        $this->checkPaidRefund($this->getRandomCustomerInvoice(), $controller);
+        $this->checkPaidRefund($this->getRandomCustomerInvoice(), $this->getCustomerController());
     }
 
     public function testRefundPaidSupplierInvoice(): void
     {
-        $controller = new class ('EditFacturaProveedor') extends EditFacturaProveedor {
-            public function exec(): bool
-            {
-                $this->response = new Response();
-                return $this->newRefundAction();
-            }
-        };
-        $this->checkPaidRefund($this->getRandomSupplierInvoice(), $controller);
+        $this->checkPaidRefund($this->getRandomSupplierInvoice(), $this->getSupplierController());
     }
 
     /**
      * Paga la factura, crea su rectificativa con el controlador y comprueba que queda pagada y con el estado elegido.
+     * Con $onlyFreeLine solo devuelve una línea gratuita, así que la rectificativa es de total 0 y no tiene recibos.
      *
      * @param FacturaCliente|FacturaProveedor $invoice
      * @param EditFacturaCliente|EditFacturaProveedor $controller
      */
-    private function checkPaidRefund($invoice, $controller): void
+    private function checkPaidRefund($invoice, $controller, bool $onlyFreeLine = false): void
     {
         $user = $this->getRandomUser();
         $this->assertTrue($user->save(), 'can-not-save-user');
+
+        // añadimos una línea gratuita, si hace falta
+        $lines = $invoice->getLines();
+        if ($onlyFreeLine) {
+            $freeLine = $invoice->getNewLine();
+            $freeLine->cantidad = 1;
+            $freeLine->descripcion = 'free';
+            $freeLine->pvpunitario = 0;
+            $this->assertTrue($freeLine->save(), 'can-not-save-free-line');
+            $lines = [$freeLine];
+        }
 
         // pagamos los recibos de la factura
         foreach ($invoice->getReceipts() as $receipt) {
@@ -101,14 +109,14 @@ final class EditFacturaRefundTest extends TestCase
         }
         $this->assertNotNull($idestado, 'no-status-found');
 
-        // devolvemos la factura completa
+        // devolvemos las líneas elegidas
         $data = [
             'codserie' => $invoice->codserie,
             'fecha' => Tools::date(),
             'idestado' => $idestado,
             'idfactura' => $invoice->idfactura,
         ];
-        foreach ($invoice->getLines() as $line) {
+        foreach ($lines as $line) {
             $data['refund_' . $line->idlinea] = $line->cantidad;
         }
         $this->runRefund($controller, $user, $data);
@@ -117,7 +125,12 @@ final class EditFacturaRefundTest extends TestCase
         $refunds = $invoice::all([Where::eq('idfacturarect', $invoice->idfactura)]);
         $this->assertCount(1, $refunds, 'refund-not-created');
         $receipts = $refunds[0]->getReceipts();
-        $this->assertNotEmpty($receipts, 'refund-without-receipts');
+        if ($onlyFreeLine) {
+            $this->assertEquals(0, $refunds[0]->total, 'refund-total-should-be-zero');
+            $this->assertEmpty($receipts, 'refund-should-not-have-receipts');
+        } else {
+            $this->assertNotEmpty($receipts, 'refund-without-receipts');
+        }
         foreach ($receipts as $receipt) {
             $this->assertTrue($receipt->pagado, 'refund-receipt-should-be-paid');
         }
@@ -132,6 +145,28 @@ final class EditFacturaRefundTest extends TestCase
         $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
         $this->assertTrue($subject->delete(), 'can-not-delete-subject');
         $this->assertTrue($user->delete(), 'can-not-delete-user');
+    }
+
+    private function getCustomerController(): EditFacturaCliente
+    {
+        return new class ('EditFacturaCliente') extends EditFacturaCliente {
+            public function exec(): bool
+            {
+                $this->response = new Response();
+                return $this->newRefundAction();
+            }
+        };
+    }
+
+    private function getSupplierController(): EditFacturaProveedor
+    {
+        return new class ('EditFacturaProveedor') extends EditFacturaProveedor {
+            public function exec(): bool
+            {
+                $this->response = new Response();
+                return $this->newRefundAction();
+            }
+        };
     }
 
     /**

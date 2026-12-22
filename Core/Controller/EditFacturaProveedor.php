@@ -411,6 +411,11 @@ class EditFacturaProveedor extends PurchasesController
 
             // recargamos la rectificativa: los recibos la han marcado como pagada en la base de datos
             $newRefund->reload();
+
+            // si el total es 0 no tiene recibos que la marquen como pagada, así que la marcamos nosotros
+            if (empty($newRefund->total)) {
+                $newRefund->pagada = true;
+            }
         }
 
         // asignamos el estado de la factura

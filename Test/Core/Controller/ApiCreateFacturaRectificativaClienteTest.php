@@ -117,6 +117,46 @@ final class ApiCreateFacturaRectificativaClienteTest extends TestCase
         $this->assertTrue($subject->delete(), 'can-not-delete-customer');
     }
 
+    public function testRefundFreeLineOfPaidInvoice(): void
+    {
+        // creamos una factura con una línea normal y otra gratuita, y pagamos sus recibos
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-invoice');
+        $freeLine = $invoice->getNewLine();
+        $freeLine->cantidad = 1;
+        $freeLine->descripcion = 'free';
+        $freeLine->pvpunitario = 0;
+        $this->assertTrue($freeLine->save(), 'can-not-save-free-line');
+        foreach ($invoice->getReceipts() as $receipt) {
+            $receipt->pagado = true;
+            $this->assertTrue($receipt->save(), 'can-not-pay-receipt');
+        }
+        $this->assertTrue($invoice->reload(), 'can-not-reload-invoice');
+        $this->assertTrue($invoice->pagada, 'invoice-should-be-paid');
+
+        // devolvemos solo la línea gratuita: la rectificativa no tiene recibos, pero debe quedar pagada
+        $result = $this->callApi([
+            'idfactura' => $invoice->idfactura,
+            'fecha' => Tools::date(),
+            'refund_' . $freeLine->idlinea => 1,
+        ]);
+        $this->assertEquals(Response::HTTP_OK, $result['code'], 'refund-free-line-failed');
+        $this->assertTrue($result['body']['doc']['pagada'], 'response-should-be-paid');
+        $refunds = FacturaCliente::all([Where::eq('idfacturarect', $invoice->idfactura)]);
+        $this->assertCount(1, $refunds, 'refund-not-created');
+        $this->assertEquals(0, $refunds[0]->total, 'refund-total-should-be-zero');
+        $this->assertEmpty($refunds[0]->getReceipts(), 'refund-should-not-have-receipts');
+        $this->assertTrue($refunds[0]->pagada, 'refund-should-be-paid');
+
+        // limpiamos (primero la rectificativa, luego la original)
+        $this->deleteRefund($refunds[0]);
+        $invoice->reload();
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
+        $this->assertTrue($subject->delete(), 'can-not-delete-customer');
+    }
+
     public function testRefundPaidInvoice(): void
     {
         // creamos una factura con una línea y pagamos sus recibos
