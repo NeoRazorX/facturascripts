@@ -807,7 +807,7 @@ abstract class PDFDocument extends PDFCore
             try {
                 // Usar la función nativa de Cezpdf para añadir la imagen con dimensiones cuadradas
                 if ($mimeType === 'image/png') {
-                    $this->pdf->addPngFromFile($tempFile, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
+                    $this->addPngFromFile($tempFile, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
                 } else {
                     $this->pdf->addJpegFromFile($tempFile, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
                 }
@@ -825,7 +825,7 @@ abstract class PDFDocument extends PDFCore
 
             try {
                 if ($extension === 'png') {
-                    $this->pdf->addPngFromFile($qrImage, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
+                    $this->addPngFromFile($qrImage, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
                 } else {
                     $this->pdf->addJpegFromFile($qrImage, $qrX, $qrY - $qrSize, $qrSize, $qrSize);
                 }
