@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2019-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2019-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -55,7 +55,9 @@ class TableBlock extends BaseBlock
         $this->footer = $footer;
         $return = $this->pipe('render');
         return $return ??
-            '<table class="' . (empty($this->css) ? 'table mb-15 w-100' : $this->css) . '">'
+            '<table class="' . (empty($this->css) ? 'table mb-15 w-100' : $this->css) . '"'
+            . $this->styleAttribute('width:100%;margin:0 0 24px 0;border-collapse:collapse;')
+            . '>'
             . '<thead>'
             . '<tr>' . $this->renderHeaders() . '</tr>'
             . '</thead>'
@@ -70,9 +72,14 @@ class TableBlock extends BaseBlock
             return $return;
         }
 
+        $style = $this->useDefaultStyle()
+            ? ' style="padding:10px 4px;border-bottom:2px solid #2458b8;' . self::FONT
+                . 'font-size:13px;line-height:18px;font-weight:bold;color:#5b6672;text-align:left;"'
+            : '';
+
         $html = '';
         foreach ($this->header as $head) {
-            $html .= '<th>' . $head . '</th>';
+            $html .= '<th' . $style . '>' . $head . '</th>';
         }
 
         return $html;
@@ -85,11 +92,16 @@ class TableBlock extends BaseBlock
             return $return;
         }
 
+        $style = $this->useDefaultStyle()
+            ? ' style="padding:12px 4px;border-bottom:1px solid #dfe4ea;' . self::FONT
+                . 'font-size:15px;line-height:20px;color:#1f2933;text-align:left;"'
+            : '';
+
         $html = '';
         foreach ($this->rows as $row) {
             $html .= '<tr>';
             foreach ($row as $col) {
-                $html .= '<td>' . $col . '</td>';
+                $html .= '<td' . $style . '>' . $col . '</td>';
             }
             $html .= '</tr>';
         }

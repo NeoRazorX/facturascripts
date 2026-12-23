@@ -1,21 +1,34 @@
+{#
+    Los estilos importantes van en línea porque algunos clientes de correo ignoran la etiqueta style.
+    El aspecto de los bloques está en sus clases, en Core/Lib/Email. Las clases css de aquí son para
+    los bloques con clases propias y para el html que escriba el usuario.
+#}
+{% set font = 'font-family:Arial,Helvetica,sans-serif;' %}
 <!DOCTYPE html>
 <html>
     <head>
         <title>{{ title }}</title>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta name="x-apple-disable-message-reformatting">
+        <meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no">
         <style type="text/css">
             {% block css %}
-                #body {
-                    background-color: #f6f9fc;
-                    color: black;
+                body {
+                    margin: 0;
+                    padding: 0;
+                    -webkit-text-size-adjust: 100%;
+                    -ms-text-size-adjust: 100%;
+                }
+                img {
+                    border: 0;
+                    max-width: 100%;
                 }
                 .container {
-                    background-color: #FFFFFF;
-                    border-radius: 5px;
-                    color: black;
-                    font-size: 1em;
-                    padding: 10px;
+                    word-break: break-word;
+                }
+                .container a {
+                    color: #2458b8;
                 }
                 .w-100 {
                     width: 100%;
@@ -24,122 +37,107 @@
                     margin-bottom: 15px;
                 }
                 .block {
-                    border: 3px solid #e3e9ef;
-                    border-radius: 5px;
-                    color: black;
-                    font-size: 1em;
-                    padding: 10px;
-                }
-                .company {
-                    color: #3D67AC;
-                    font-size: 2em;
-                    font-weight: bold;
+                    border: 1px solid #dfe4ea;
+                    border-radius: 6px;
+                    padding: 20px;
                 }
                 .email-logo {
                     max-height: 120px;
                     height: auto;
                     width: auto;
                 }
-                .footer {
-                    font-size: 10px;
-                    color: black;
-                    padding: 10px;
-                }
-                .btn {
-                    border-radius: 5px;
-                    background-color: #2E7EFA;
-                    color: #FFFFFF;
-                }
                 .btn a {
-                    padding: 10px;
-                    font-family: Helvetica, Arial, sans-serif;
-                    font-size: 14px;
-                    border-radius: 5px;
-                    background-color: #2E7EFA;
-                    color: #FFFFFF;
+                    padding: 14px 20px;
+                    font-family: Arial, Helvetica, sans-serif;
+                    font-size: 16px;
+                    line-height: 20px;
+                    border-radius: 6px;
+                    background-color: #2458b8;
+                    color: #ffffff;
                     text-decoration: none;
                     font-weight: bold;
                     display: inline-block;
-                }
-                .company a {
-                    color: #3D67AC;
-                    text-decoration: none;
                 }
                 .text-center {
                     text-align: center;
                 }
                 .table {
-                    border: 1px solid #e3e9ef;
                     border-collapse: collapse;
-                }
-                .table th {
-                    font-weight: bold;
-                    background-color: #e3e9ef;
                 }
                 .table th, .table td {
                     text-align: left;
-                    padding: 5px;
+                    padding: 10px 4px;
+                    border-bottom: 1px solid #dfe4ea;
                 }
-                .table td {
-                    border-top: 1px solid #e3e9ef;
+                .table th {
+                    border-bottom: 2px solid #2458b8;
+                    color: #5b6672;
+                    font-size: 13px;
+                }
+                @media only screen and (max-width: 480px) {
+                    .outer {
+                        padding: 20px 12px !important;
+                    }
+                    .container {
+                        padding-left: 24px !important;
+                        padding-right: 24px !important;
+                    }
                 }
             {% endblock %}
         </style>
         {% block javascripts %}
         {% endblock %}
     </head>
-    <body>
+    <body style="margin:0; padding:0; background-color:#e9eef6">
         <div id="body">
             {% block body %}
-                <table style="width:100%; background-color:#f6f9fc; color:black" >
-                    {% if logoUrl %}
-                        <tr>
-                            <td>&nbsp;&nbsp;&nbsp;</td>
-                            <td style="padding:10px; text-align:center">
-                                {% if company.web is empty %}
-                                    <img class="email-logo" src="{{ logoUrl }}" alt="{{ company.nombrecorto }}"/>
-                                {% else %}
-                                    <a href="{{ company.web }}" style="text-decoration:none">
-                                        <img class="email-logo" src="{{ logoUrl }}" alt="{{ company.nombrecorto }}"/>
-                                    </a>
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#e9eef6" style="width:100%; background-color:#e9eef6">
+                    <tr>
+                        <td class="outer" align="center" style="padding:36px 24px">
+                            <!--[if mso]>
+                            <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td>
+                            <![endif]-->
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%; max-width:600px; margin:0 auto; background-color:#ffffff; border-top:6px solid #2458b8; border-radius:0 0 8px 8px">
+                                <tr>
+                                    <td class="container company" align="center" style="{{ font | raw }} padding:28px 40px 24px 40px; font-size:24px; line-height:31px; font-weight:bold; color:#2458b8; text-align:center">
+                                        {% if company.web %}<a href="{{ company.web | raw }}" style="color:#2458b8; text-decoration:none">{% endif %}
+                                        {% if logoUrl %}
+                                            <img class="email-logo" src="{{ logoUrl }}" alt="{{ company.nombrecorto | raw }}" style="border:0; max-width:100%; max-height:120px; height:auto; width:auto"/>
+                                        {% else %}
+                                            {{ company.nombrecorto | raw }}
+                                        {% endif %}
+                                        {% if company.web %}</a>{% endif %}
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td class="container" style="{{ font | raw }} padding:8px 40px {{ footerBlocks ? 0 : 16 }}px 40px; font-size:16px; line-height:25px; color:#1f2933">
+                                        {% for block in mainBlocks %}
+                                            {{ block.render() | raw }}
+                                        {% endfor %}
+                                    </td>
+                                </tr>
+                                {% if footerBlocks %}
+                                    <tr>
+                                        <td class="container footer" style="{{ font | raw }} padding:0 40px 16px 40px; font-size:16px; line-height:25px; color:#1f2933">
+                                            {% for block in footerBlocks %}
+                                                {{ block.render(true) | raw }}
+                                            {% endfor %}
+                                        </td>
+                                    </tr>
                                 {% endif %}
-                            </td>
-                            <td>&nbsp;&nbsp;&nbsp;</td>
-                        </tr>
-                    {% else %}
-                        <tr>
-                            <td>&nbsp;&nbsp;&nbsp;</td>
-                            <td style="padding:10px">
-                                <h3 class="company" style="text-align:center; color:#3D67AC; font-size:2em; font-weight:bold">
-                                    {% if company.web is empty %}
-                                        {{ company.nombrecorto }}
-                                    {% else %}
-                                        <a href="{{ company.web }}" style="text-decoration:none">
-                                            {{ company.nombrecorto }}
-                                        </a>
-                                    {% endif %}
-                                </h3>
-                            </td>
-                            <td>&nbsp;&nbsp;&nbsp;</td>
-                        </tr>
-                    {% endif %}
-                    <tr>
-                        <td>&nbsp;&nbsp;&nbsp;</td>
-                        <td class="container" style="background-color: #FFFFFF; border-radius: 5px; color: black; font-size: 1em; padding:10px">
-                            {% for block in mainBlocks %}
-                                {{ block.render() | raw }}
-                            {% endfor %}
+                                {% set address = [company.direccion, (company.codpostal ~ ' ' ~ company.ciudad) | trim] | filter(v => v) | join(', ') %}
+                                {% set contact = [company.telefono1, company.email] | filter(v => v) | join(' · ') %}
+                                <tr>
+                                    <td class="container" align="center" bgcolor="#f6f8fb" style="{{ font | raw }} padding:20px 40px; font-size:13px; line-height:20px; color:#5b6672; text-align:center; background-color:#f6f8fb; border-radius:0 0 8px 8px">
+                                        {{ [company.nombre, address] | filter(v => v) | join(' · ') | raw }}
+                                        {% if contact %}<br/>{{ contact | raw }}{% endif %}
+                                    </td>
+                                </tr>
+                            </table>
+                            <!--[if mso]>
+                            </td></tr></table>
+                            <![endif]-->
                         </td>
-                        <td>&nbsp;&nbsp;&nbsp;</td>
-                    </tr>
-                    <tr>
-                        <td>&nbsp;&nbsp;&nbsp;</td>
-                        <td class="footer" style="font-size:10px; color:black; padding:10px">
-                            {% for block in footerBlocks %}
-                                {{ block.render(true) | raw }}
-                            {% endfor %}
-                        </td>
-                        <td>&nbsp;&nbsp;&nbsp;</td>
                     </tr>
                 </table>
             {% endblock %}

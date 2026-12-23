@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2023-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2023-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -61,6 +61,8 @@ class BoxBlock extends BaseBlock
             }
         }
 
-        return '<div class="' . (empty($this->css) ? 'block mb-15' : $this->css) . '">' . $html . '</div>';
+        return '<div class="' . (empty($this->css) ? 'block mb-15' : $this->css) . '"'
+            . $this->styleAttribute('margin:0 0 16px 0;padding:20px 20px 4px 20px;border:1px solid #dfe4ea;border-radius:6px;')
+            . '>' . $html . '</div>';
     }
 }

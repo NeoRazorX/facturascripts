@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2019-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2019-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -59,8 +59,25 @@ class ButtonBlock extends BaseBlock
     {
         $this->footer = $footer;
         $return = $this->pipe('render');
-        return $return ?? '<span class="' . (empty($this->css) ? 'btn w-100' : $this->css) . '">'
-        . '<a href="' . $this->buildHref() . '">' . $this->label . '</a></span>';
+        if ($return) {
+            return $return;
+        }
+
+        $link = '<a href="' . $this->buildHref() . '"'
+            . $this->styleAttribute('display:block;padding:14px 20px;border-radius:6px;background-color:#2458b8;'
+                . self::FONT . 'font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;'
+                . 'text-align:center;text-decoration:none;')
+            . '>' . $this->label . '</a>';
+
+        if (false === $this->useDefaultStyle()) {
+            return '<span class="' . (empty($this->css) ? 'btn w-100' : $this->css) . '">' . $link . '</span>';
+        }
+
+        // una tabla, para que Outlook también pinte el botón a todo el ancho
+        return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'
+            . ' style="width:100%;margin:8px 0 24px 0;"><tr>'
+            . '<td align="center" bgcolor="#2458b8" style="border-radius:6px;background-color:#2458b8;">'
+            . $link . '</td></tr></table>';
     }
 
     protected function buildHref(): string
