@@ -154,10 +154,7 @@ class Producto extends ModelClass
             }
         }
 
-        // las imágenes se eliminan en onDeleteBefore(), dentro de la transacción de delete(),
-        // así que comprobamos antes la tabla de imágenes porque no se puede crear en una transacción
-        new DinProductoImagen();
-
+        // las imágenes se eliminan en onDeleteBefore()
         return parent::delete();
     }
 
@@ -176,6 +173,12 @@ class Producto extends ModelClass
      */
     public function getImages(bool $imgVariant = true): array
     {
+        // al eliminar el producto ya hay una transacción abierta, donde no se pueden crear tablas:
+        // si la tabla todavía no existe, el producto no tiene imágenes
+        if (empty($this->idproducto) || !self::db()->tableExists(DinProductoImagen::tableName())) {
+            return [];
+        }
+
         $where = [Where::eq('idproducto', $this->idproducto)];
 
         // solo si queremos lás imágenes del producto y no de las variantes
