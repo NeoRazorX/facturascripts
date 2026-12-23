@@ -326,7 +326,8 @@ final class UploadedFileTest extends TestCase
         // los espacios, caracteres de control y puntos finales desaparecen al guardar el fichero
         $fileNames = [
             'shell.php ', 'shell.php  ', "shell.php\t", "shell.php\n", "shell.php\0", 'shell.PHP ', 'shell.phtml ',
-            'shell.php5 ', 'shell.php.', 'shell.php. .', '.htaccess ', 'uploads/shell.php '
+            'shell.php5 ', 'shell.php.', 'shell.php. .', '.htaccess ', 'uploads/shell.php ',
+            'fs.sqlite-journal', 'fs.sqlite-WAL ', 'fs.db-shm'
         ];
         foreach ($fileNames as $fileName) {
             $this->assertTrue(UploadedFile::isBlockedFileName($fileName), json_encode($fileName));
@@ -340,7 +341,7 @@ final class UploadedFileTest extends TestCase
             $this->assertFalse($file->isValid(), json_encode($fileName));
         }
 
-        foreach (['document.pdf ', 'php.txt', 'notes.php.txt', 'php', ''] as $fileName) {
+        foreach (['document.pdf ', 'php.txt', 'notes.php.txt', 'php', '', 'travel-journal', 'travel-journal.pdf'] as $fileName) {
             $this->assertFalse(UploadedFile::isBlockedFileName($fileName), json_encode($fileName));
         }
     }

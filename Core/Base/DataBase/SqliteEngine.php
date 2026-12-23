@@ -33,6 +33,9 @@ use FacturaScripts\Core\Tools;
  */
 class SqliteEngine extends DataBaseEngine
 {
+    /** @var bool */
+    private $inTransaction = false;
+
     /**
      * Link to the SQL statements for the connected database.
      *
@@ -48,7 +51,14 @@ class SqliteEngine extends DataBaseEngine
 
     public function beginTransaction($link): bool
     {
-        return $link->inTransaction() ? true : $link->beginTransaction();
+        if ($this->inTransaction) {
+            return true;
+        }
+
+        // reservamos la escritura desde el principio: si dos transacciones leen y luego escriben,
+        // sqlite no espera y una de ellas falla
+        $this->inTransaction = $this->run($link, 'BEGIN IMMEDIATE');
+        return $this->inTransaction;
     }
 
     public function castInteger($link, $column): string
@@ -58,10 +68,7 @@ class SqliteEngine extends DataBaseEngine
 
     public function close($link): bool
     {
-        if ($link->inTransaction()) {
-            $link->rollBack();
-        }
-
+        $this->rollback($link);
         return true;
     }
 
@@ -81,7 +88,6 @@ class SqliteEngine extends DataBaseEngine
         ];
 
         if (!empty($colData['pk']) && $result['type'] === 'integer') {
-            $result['type'] = 'serial';
             $result['is_nullable'] = 'NO';
         }
 
@@ -90,7 +96,12 @@ class SqliteEngine extends DataBaseEngine
 
     public function commit($link): bool
     {
-        return false === $link->inTransaction() || $link->commit();
+        if ($this->inTransaction && false === $this->run($link, 'COMMIT')) {
+            return false;
+        }
+
+        $this->inTransaction = false;
+        return true;
     }
 
     public function compareDataTypes($dbType, $xmlType): bool
@@ -157,11 +168,14 @@ class SqliteEngine extends DataBaseEngine
                 return @preg_match($regex, (string)$value) ? 1 : 0;
             };
 
-            if (method_exists($result, 'createFunction')) {
-                $result->createFunction('regexp', $regexpCallback, 2);
-            } else {
-                $result->sqliteCreateFunction('regexp', $regexpCallback, 2);
-            }
+            // la función LOWER() de sqlite solo convierte los caracteres ASCII
+            $lowerCallback = function ($value) {
+                return $value === null ? null : mb_strtolower((string)$value, 'UTF-8');
+            };
+
+            $method = method_exists($result, 'createFunction') ? 'createFunction' : 'sqliteCreateFunction';
+            $result->$method('regexp', $regexpCallback, 2);
+            $result->$method('lower', $lowerCallback, 1);
             $result->exec('PRAGMA foreign_keys = ' . (Tools::config('db_foreign_keys', true) ? 'ON' : 'OFF') . ';');
             return $result;
         } catch (PDOException $err) {
@@ -183,8 +197,9 @@ class SqliteEngine extends DataBaseEngine
 
     public function escapeColumn($link, $name): string
     {
+        // con comillas dobles, sqlite trata las columnas que no existen como texto, en lugar de dar un error
         $escape = static function (string $part): string {
-            return '"' . str_replace('"', '""', $part) . '"';
+            return '`' . str_replace('`', '``', $part) . '`';
         };
 
         if (strpos($name, '.') !== false) {
@@ -196,8 +211,8 @@ class SqliteEngine extends DataBaseEngine
 
     public function escapeString($link, $str): string
     {
-        $quoted = $link->quote($str);
-        return substr($quoted, 1, -1);
+        // PDO::quote() no admite bytes nulos en sqlite
+        return str_replace(["\0", "'"], ['', "''"], (string)$str);
     }
 
     public function exec($link, $sql): bool
@@ -218,10 +233,6 @@ class SqliteEngine extends DataBaseEngine
             }
 
             foreach ($this->splitStatements($sql) as $statement) {
-                if ($statement === '') {
-                    continue;
-                }
-
                 $link->exec($statement);
             }
 
@@ -239,7 +250,7 @@ class SqliteEngine extends DataBaseEngine
 
     public function inTransaction($link): bool
     {
-        return $link->inTransaction();
+        return $this->inTransaction;
     }
 
     public function listTables($link): array
@@ -254,7 +265,9 @@ class SqliteEngine extends DataBaseEngine
 
     public function rollback($link): bool
     {
-        return false === $link->inTransaction() || $link->rollBack();
+        $result = false === $this->inTransaction || $this->run($link, 'ROLLBACK');
+        $this->inTransaction = false;
+        return $result;
     }
 
     public function select($link, $sql): array
@@ -279,7 +292,7 @@ class SqliteEngine extends DataBaseEngine
     public static function getDatabasePath(?string $database): string
     {
         if (empty($database)) {
-            return Tools::folder('MyFiles', 'facturascripts.sqlite');
+            $database = 'facturascripts.sqlite';
         }
 
         if (strpos($database, "\0") !== false) {
@@ -294,7 +307,10 @@ class SqliteEngine extends DataBaseEngine
             throw new KernelException('DatabaseError', 'Invalid SQLite database path.');
         }
 
-        return FS_FOLDER . DIRECTORY_SEPARATOR . ltrim($database, DIRECTORY_SEPARATOR);
+        // sin carpeta, en la suya propia: ni en la raíz pública, ni donde llegan los ficheros subidos
+        return strpbrk($database, '/\\') === false ?
+            Tools::folder('MyFiles', 'Database', $database) :
+            FS_FOLDER . DIRECTORY_SEPARATOR . $database;
     }
 
     private function normalizeDefaultValue($value)
@@ -315,53 +331,42 @@ class SqliteEngine extends DataBaseEngine
         return strtolower($value) === 'false' || strtolower($value) === 'true' ? strtolower($value) : $value;
     }
 
+    /**
+     * Ejecuta una sentencia de control de transacciones, sin lanzar excepciones.
+     */
+    private function run($link, string $sql): bool
+    {
+        try {
+            $link->exec($sql);
+            return true;
+        } catch (PDOException $err) {
+            $this->lastErrorMsg = $err->getMessage();
+            return false;
+        }
+    }
+
     private function splitStatements(string $sql): array
     {
         $statements = [];
         $statement = '';
-        $inSingleQuote = false;
-        $inDoubleQuote = false;
-        $length = strlen($sql);
+        $quote = '';
 
-        for ($i = 0; $i < $length; $i++) {
-            $char = $sql[$i];
-            $statement .= $char;
-
-            if ($char === "'" && false === $inDoubleQuote) {
-                if ($inSingleQuote && $i + 1 < $length && $sql[$i + 1] === "'") {
-                    $statement .= $sql[++$i];
-                    continue;
-                }
-
-                $inSingleQuote = false === $inSingleQuote;
-                continue;
-            }
-
-            if ($char === '"' && false === $inSingleQuote) {
-                if ($inDoubleQuote && $i + 1 < $length && $sql[$i + 1] === '"') {
-                    $statement .= $sql[++$i];
-                    continue;
-                }
-
-                $inDoubleQuote = false === $inDoubleQuote;
-                continue;
-            }
-
-            if ($char === ';' && false === $inSingleQuote && false === $inDoubleQuote) {
-                $statement = trim($statement);
-                if ($statement !== '') {
-                    $statements[] = rtrim($statement, ';');
-                }
-
+        foreach (str_split($sql) as $char) {
+            // una comilla duplicada cierra y vuelve a abrir, así que no necesita un caso aparte
+            if ($quote !== '') {
+                $quote = $char === $quote ? '' : $quote;
+            } elseif (in_array($char, ["'", '"', '`'], true)) {
+                $quote = $char;
+            } elseif ($char === ';') {
+                $statements[] = trim($statement);
                 $statement = '';
+                continue;
             }
+
+            $statement .= $char;
         }
 
-        $statement = trim($statement);
-        if ($statement !== '') {
-            $statements[] = rtrim($statement, ';');
-        }
-
-        return $statements;
+        $statements[] = trim($statement);
+        return array_filter($statements);
     }
 }

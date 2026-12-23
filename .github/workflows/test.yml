@@ -173,7 +173,7 @@ jobs:
           define('FS_DB_TYPE', 'sqlite');
           define('FS_DB_HOST', '');
           define('FS_DB_PORT', 0);
-          define('FS_DB_NAME', 'MyFiles/facturascripts_test.sqlite');
+          define('FS_DB_NAME', 'MyFiles/Database/facturascripts_test.sqlite');
           define('FS_DB_USER', '');
           define('FS_DB_PASS', '');
           define('FS_DB_FOREIGN_KEYS', true);

@@ -21,6 +21,7 @@ namespace FacturaScripts\Core;
 
 use FacturaScripts\Core\Base\DataBase;
 use FacturaScripts\Core\Base\DataBase\DataBaseQueries;
+use FacturaScripts\Core\Base\DataBase\SqliteQueries;
 
 /**
  * Actualiza la estructura de la base de datos.
@@ -121,7 +122,18 @@ final class DbUpdater
             return false;
         }
 
-        $sql = self::sqlTool()->sqlDropTable($table_name);
+        // al borrar una tabla, sqlite borra también las filas que la referencian en otras tablas
+        $sql_tool = self::sqlTool();
+        if ($sql_tool instanceof SqliteQueries) {
+            $references = self::db()->select($sql_tool->sqlReferencingTables($table_name));
+            if (!empty($references)) {
+                self::$last_error = 'Table ' . $table_name . ' is referenced by ' . implode(', ', array_column($references, 'name'));
+                Tools::log()->error(self::$last_error);
+                return false;
+            }
+        }
+
+        $sql = $sql_tool->sqlDropTable($table_name);
         if (self::db()->exec($sql)) {
             self::saveChangeLog('drop-table', $sql);
             Tools::log()->debug('table-deleted', ['%tableName%' => $table_name]);

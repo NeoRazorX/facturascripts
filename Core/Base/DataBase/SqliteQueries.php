@@ -24,6 +24,9 @@ use FacturaScripts\Core\Tools;
 /**
  * Class that gathers all the needed SQL sentences by the database engine.
  *
+ * SQLite can not change the type, default or nullability of an existing column, nor add a foreign key
+ * to an existing table. Those changes are not applied to tables that already exist.
+ *
  * @author Carlos García Gómez           <carlos@facturascripts.com>
  * @author Jose Antonio Cuello Principal <yopli2000@gmail.com>
  */
@@ -36,6 +39,11 @@ class SqliteQueries implements DataBaseQueries
 
     public function sqlAddConstraint(string $tableName, string $constraintName, string $sql): string
     {
+        if (1 === preg_match('/^\s*UNIQUE\s*(\(.+\))\s*$/is', $sql, $matches)) {
+            return 'CREATE UNIQUE INDEX ' . $constraintName . ' ON ' . $tableName . ' ' . $matches[1] . ';';
+        }
+
+        Tools::log()->debug('SQLite can not add the constraint ' . $constraintName . ' to the existing table ' . $tableName);
         return '';
     }
 
@@ -46,23 +54,40 @@ class SqliteQueries implements DataBaseQueries
 
     public function sqlAlterAddColumn(string $tableName, array $colData): string
     {
-        return 'ALTER TABLE ' . $tableName . ' ADD COLUMN ' . $colData['name'] . ' '
-            . $this->getTypeAndConstraints($colData, false) . ';';
+        $name = '"' . $colData['name'] . '"';
+        $default = (string)($colData['default'] ?? '');
+        $fill = '';
+
+        // al añadir una columna, sqlite solo admite valores por defecto constantes...
+        if (str_starts_with(strtoupper($default), 'CURRENT_')) {
+            $fill = 'UPDATE ' . $tableName . ' SET ' . $name . ' = ' . $default . ';';
+            $default = '';
+        }
+
+        // ...y si no hay valor por defecto, la columna debe admitir nulos
+        if ($default === '' || strtoupper($default) === 'NULL') {
+            $colData['null'] = 'YES';
+            $default = null;
+        }
+
+        $colData['default'] = $default;
+        return 'ALTER TABLE ' . $tableName . ' ADD COLUMN ' . $name . ' '
+            . $this->getTypeAndConstraints($colData) . ';' . $fill;
     }
 
     public function sqlAlterColumnDefault(string $tableName, array $colData): string
     {
-        return '';
+        return $this->unsupportedChange($tableName, $colData, 'default');
     }
 
     public function sqlAlterColumnNull(string $tableName, array $colData): string
     {
-        return '';
+        return $this->unsupportedChange($tableName, $colData, 'nullability');
     }
 
     public function sqlAlterModifyColumn(string $tableName, array $colData): string
     {
-        return '';
+        return $this->unsupportedChange($tableName, $colData, 'type');
     }
 
     public function sqlColumns(string $tableName): string
@@ -72,9 +97,20 @@ class SqliteQueries implements DataBaseQueries
 
     public function sqlConstraints(string $tableName): string
     {
-        return "SELECT 'PRIMARY' AS name, 'PRIMARY KEY' AS type"
-            . ' FROM pragma_table_info(' . $this->quote($tableName) . ')'
-            . ' WHERE pk > 0 LIMIT 1;';
+        // sqlite solo conserva los nombres de las restricciones en el sql con el que se creó la tabla
+        return "WITH RECURSIVE cons(rest) AS ("
+            . "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = " . $this->quote($tableName)
+            . " UNION ALL SELECT substr(rest, instr(rest, ', CONSTRAINT ') + 13)"
+            . " FROM cons WHERE instr(rest, ', CONSTRAINT ') > 0)"
+            . " SELECT 'PRIMARY' AS name, 'PRIMARY KEY' AS type"
+            . ' FROM pragma_table_info(' . $this->quote($tableName) . ') WHERE pk > 0'
+            . " UNION SELECT substr(rest, 1, instr(rest, ' ') - 1),"
+            . " CASE WHEN instr(upper(rest), ' UNIQUE') = instr(rest, ' ')"
+            . " THEN 'UNIQUE' ELSE 'FOREIGN KEY' END"
+            . " FROM cons WHERE rest NOT LIKE 'CREATE TABLE%'"
+            . " AND instr(upper(rest), ' PRIMARY KEY') != instr(rest, ' ')"
+            . " UNION SELECT name, 'UNIQUE' FROM pragma_index_list(" . $this->quote($tableName) . ')'
+            . " WHERE origin = 'c' AND \"unique\" = 1;";
     }
 
     public function sqlConstraintsExtended(string $tableName): string
@@ -103,7 +139,8 @@ class SqliteQueries implements DataBaseQueries
 
     public function sqlDropConstraint(string $tableName, array $colData): string
     {
-        return '';
+        // solo se pueden quitar las que se añadieron como índice; las del CREATE TABLE se quedan
+        return ($colData['type'] ?? '') === 'UNIQUE' ? 'DROP INDEX IF EXISTS ' . $colData['name'] . ';' : '';
     }
 
     public function sqlDropIndex(string $tableName, array $colData): string
@@ -121,7 +158,7 @@ class SqliteQueries implements DataBaseQueries
         return 'SELECT il.name AS key_name, ii.name AS column_name'
             . ' FROM pragma_index_list(' . $this->quote($tableName) . ') il'
             . ' JOIN pragma_index_info(il.name) ii'
-            . " WHERE il.origin != 'pk'"
+            . " WHERE il.origin = 'c' AND il.\"unique\" = 0"
             . ' ORDER BY il.name ASC, ii.seqno ASC;';
     }
 
@@ -130,9 +167,19 @@ class SqliteQueries implements DataBaseQueries
         return 'SELECT last_insert_rowid() as num;';
     }
 
+    /**
+     * Devuelve las tablas con claves ajenas a la indicada.
+     */
+    public function sqlReferencingTables(string $tableName): string
+    {
+        return 'SELECT DISTINCT m.name AS name FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f'
+            . " WHERE m.type = 'table' AND m.name != " . $this->quote($tableName)
+            . ' AND f."table" = ' . $this->quote($tableName) . ' COLLATE NOCASE;';
+    }
+
     public function sqlRenameColumn(string $tableName, string $old_column, string $new_column): string
     {
-        return 'ALTER TABLE ' . $tableName . ' RENAME COLUMN ' . $old_column . ' TO ' . $new_column . ';';
+        return 'ALTER TABLE ' . $tableName . ' RENAME COLUMN "' . $old_column . '" TO "' . $new_column . '";';
     }
 
     public function sqlTableConstraints(array $xmlCons): string
@@ -140,16 +187,12 @@ class SqliteQueries implements DataBaseQueries
         return $this->buildTableConstraints($xmlCons, []);
     }
 
-    private function getConstraints(array $colData, bool $includeDefault = true): string
+    private function getConstraints(array $colData): string
     {
         $result = '';
 
         if (($colData['null'] ?? 'YES') === 'NO') {
             $result .= ' NOT NULL';
-        }
-
-        if (false === $includeDefault) {
-            return $result;
         }
 
         if ($colData['default'] === null && ($colData['null'] ?? 'YES') !== 'NO') {
@@ -163,14 +206,14 @@ class SqliteQueries implements DataBaseQueries
         return $result;
     }
 
-    private function getTypeAndConstraints(array $colData, bool $includeDefault = true): string
+    private function getTypeAndConstraints(array $colData): string
     {
         switch ($colData['type']) {
             case 'serial':
                 return 'INTEGER PRIMARY KEY AUTOINCREMENT';
 
             default:
-                return $colData['type'] . $this->getConstraints($colData, $includeDefault);
+                return $colData['type'] . $this->getConstraints($colData);
         }
     }
 
@@ -234,5 +277,12 @@ class SqliteQueries implements DataBaseQueries
         }
 
         return $sql;
+    }
+
+    private function unsupportedChange(string $tableName, array $colData, string $change): string
+    {
+        Tools::log()->warning('SQLite can not change the ' . $change . ' of the existing column '
+            . $tableName . '.' . ($colData['name'] ?? ''));
+        return '';
     }
 }

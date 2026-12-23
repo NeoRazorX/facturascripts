@@ -67,6 +67,16 @@ final class ClienteTest extends TestCase
         $this->assertFalse($cliente->exists(), 'cliente-persisted');
     }
 
+    public function testMaxLengthCountsCharacters(): void
+    {
+        // 100 caracteres, aunque ocupen 200 bytes
+        $customer = new Cliente();
+        $customer->cifnif = '';
+        $customer->nombre = str_repeat('ñ', 100);
+        $this->assertTrue($customer->save(), 'customer-cant-save');
+        $this->assertTrue($customer->delete(), 'customer-cant-delete');
+    }
+
     public function testBadEmail(): void
     {
         $cliente = new Cliente();

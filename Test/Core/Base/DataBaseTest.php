@@ -75,7 +75,7 @@ final class DataBaseTest extends TestCase
     {
         // Si el nombre contiene el carácter de cita, debe escaparse duplicándolo
         // para evitar inyección SQL si el nombre proviene de input no confiable.
-        if (in_array($this->db->type(), ['postgresql', 'sqlite'], true)) {
+        if ($this->db->type() === 'postgresql') {
             $escaped = $this->db->escapeColumn('a"b');
             $this->assertSame('"a""b"', $escaped);
         } else {

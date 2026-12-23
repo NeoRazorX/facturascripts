@@ -128,6 +128,45 @@ final class InstallerTest extends TestCase
         MiniLog::clear();
     }
 
+    public function testSqliteDatabaseName(): void
+    {
+        // un nombre sin carpeta, o vacío, acaba fuera de la raíz pública y no se puede adivinar
+        foreach (['facturascripts', ''] as $name) {
+            $this->assertMatchesRegularExpression(
+                '#^MyFiles/Database/facturascripts_[0-9A-Za-z]{20}\\.sqlite$#',
+                $this->invoke('sqliteName', [$name])
+            );
+        }
+
+        // las rutas se respetan
+        $this->assertSame('/var/data/fs.sqlite', $this->invoke('sqliteName', ['/var/data/fs.sqlite']));
+        $this->assertSame('data/fs.sqlite', $this->invoke('sqliteName', ['data/fs.sqlite']));
+    }
+
+    public function testSqliteRejectsUnusableDatabases(): void
+    {
+        if (false === in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+            $this->markTestSkipped('pdo_sqlite not available.');
+        }
+
+        $folder = sys_get_temp_dir() . '/fs-installer-' . mt_rand();
+        $this->assertTrue(mkdir($folder));
+        file_put_contents($folder . '/other.txt', str_repeat('esto no es una base de datos ', 100));
+        try {
+            $this->assertTrue($this->invoke('testSqlite', [['name' => $folder . '/new.sqlite']]));
+            $this->assertFalse($this->invoke('testSqlite', [['name' => $folder . '/other.txt']]));
+            $this->assertFalse($this->invoke('testSqlite', [['name' => ':memory:']]));
+
+            // en la raíz de MyFiles se podrían subir ficheros junto a la base de datos
+            $this->assertFalse($this->invoke('testSqlite', [['name' => 'MyFiles/fs.sqlite']]));
+            $this->assertFileDoesNotExist(FS_FOLDER . '/MyFiles/fs.sqlite');
+        } finally {
+            MiniLog::clear();
+            array_map('unlink', glob($folder . '/*'));
+            rmdir($folder);
+        }
+    }
+
     private function configLine(string $method, string $name, $value): string
     {
         return $this->invoke($method, [$name, $value]);

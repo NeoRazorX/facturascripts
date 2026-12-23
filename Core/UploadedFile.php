@@ -221,11 +221,15 @@ final class UploadedFile
      * El nombre se normaliza antes de comprobarlo: los espacios, caracteres de control y puntos
      * finales se descartan, porque desaparecen al guardar el fichero ("shell.php " acaba siendo
      * "shell.php").
+     *
+     * También se bloquean los ficheros auxiliares de sqlite ("datos.sqlite-journal"), porque sqlite los
+     * aplica sobre la base de datos si los encuentra junto a ella.
      */
     public static function isBlockedFileName(string $fileName): bool
     {
         $name = rtrim(str_replace("\0", '', $fileName), " \t\n\r\x0B.");
-        return in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), self::BLOCKED_EXTENSIONS, true);
+        return in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), self::BLOCKED_EXTENSIONS, true) ||
+            1 === preg_match('/\.\w+-(journal|wal|shm)$/i', $name);
     }
 
     /**

@@ -92,7 +92,7 @@ final class SqliteEngineTest extends TestCase
         foreach ($data as $row) {
             $cols[$row['name']] = $this->engine->columnFromData($row);
         }
-        $this->assertSame('serial', $cols['id']['type']);
+        $this->assertSame('integer', $cols['id']['type']);
         $this->assertSame('NO', $cols['id']['is_nullable']);
         $this->assertSame('character varying(10)', $cols['code']['type']);
         $this->assertSame('NO', $cols['code']['is_nullable']);
@@ -163,10 +163,11 @@ final class SqliteEngineTest extends TestCase
 
     public function testEscapingAndHelpers(): void
     {
-        $this->assertSame('"name"', $this->engine->escapeColumn($this->link, 'name'));
-        $this->assertSame('"t"."na""me"', $this->engine->escapeColumn($this->link, 't.na"me'));
+        $this->assertSame('`name`', $this->engine->escapeColumn($this->link, 'name'));
+        $this->assertSame('`t`.`na``me`', $this->engine->escapeColumn($this->link, 't.na`me'));
         $this->assertSame("it''s", $this->engine->escapeString($this->link, "it's"));
-        $this->assertSame('CAST("num" AS INTEGER)', $this->engine->castInteger($this->link, 'num'));
+        $this->assertSame('abcd', $this->engine->escapeString($this->link, "ab\0cd"), 'NUL bytes are removed');
+        $this->assertSame('CAST(`num` AS INTEGER)', $this->engine->castInteger($this->link, 'num'));
         $this->assertSame('RANDOM()', $this->engine->random());
         $this->assertStringStartsWith('SQLITE 3.', $this->engine->version($this->link));
 
@@ -213,6 +214,105 @@ final class SqliteEngineTest extends TestCase
         $this->assertSame('YES', $column(null)['is_nullable']);
     }
 
+    public function testUnknownColumnIsAnError(): void
+    {
+        $this->engine->exec($this->link, "CREATE TABLE t3 (txt TEXT); INSERT INTO t3 VALUES ('a');");
+
+        // con comillas dobles, sqlite trata las columnas que no existen como texto y borraría todas las filas
+        $column = $this->engine->escapeColumn($this->link, 'nope');
+        $this->assertFalse($this->engine->exec($this->link, 'DELETE FROM t3 WHERE ' . $column . " != 'x';"));
+        $this->assertCount(1, $this->engine->select($this->link, 'SELECT * FROM t3;'));
+    }
+
+    public function testAddColumnKeepsDefaultsAndQuotesNames(): void
+    {
+        $sqlite = $this->engine->getSQL();
+        $this->engine->exec($this->link, "CREATE TABLE t4 (txt TEXT); INSERT INTO t4 VALUES ('a');");
+
+        $columns = [
+            ['name' => 'order', 'type' => 'integer', 'null' => 'NO', 'default' => '7'],
+            ['name' => 'active', 'type' => 'boolean', 'null' => 'YES', 'default' => 'true'],
+            ['name' => 'created', 'type' => 'date', 'null' => 'NO', 'default' => 'CURRENT_DATE'],
+            ['name' => 'required', 'type' => 'integer', 'null' => 'NO', 'default' => ''],
+        ];
+        foreach ($columns as $column) {
+            $sql = $sqlite->sqlAlterAddColumn('t4', $column);
+            $this->assertTrue($this->engine->exec($this->link, $sql), $sql . $this->engine->errorMessage($this->link));
+        }
+
+        $row = $this->engine->select($this->link, 'SELECT * FROM t4;')[0];
+        $this->assertEquals(7, $row['order']);
+        $this->assertEquals(1, $row['active']);
+        $this->assertSame(gmdate('Y-m-d'), $row['created']);
+
+        $this->assertTrue($this->engine->exec($this->link, $sqlite->sqlRenameColumn('t4', 'order', 'group')));
+    }
+
+    public function testConstraintsAreListedAndUniqueCanBeAdded(): void
+    {
+        $sqlite = $this->engine->getSQL();
+        $columns = [
+            'code' => ['name' => 'code', 'type' => 'character varying(10)', 'null' => 'NO', 'default' => ''],
+            'name' => ['name' => 'name', 'type' => 'text', 'null' => 'YES', 'default' => null],
+        ];
+        $this->engine->exec($this->link, $sqlite->sqlCreateTable('pdfs_log', $columns, [
+            ['name' => 'pdfs_log_pkey', 'constraint' => 'PRIMARY KEY (code)'],
+            ['name' => 'uniq_name', 'constraint' => 'UNIQUE (name)'],
+            ['name' => 'ca_parent', 'constraint' => 'FOREIGN KEY (name) REFERENCES parents (id) ON DELETE CASCADE'],
+        ], []));
+
+        $list = function () use ($sqlite): array {
+            $rows = $this->engine->select($this->link, $sqlite->sqlConstraints('pdfs_log'));
+            return array_column($rows, 'type', 'name');
+        };
+        $expected = ['PRIMARY' => 'PRIMARY KEY', 'uniq_name' => 'UNIQUE', 'ca_parent' => 'FOREIGN KEY'];
+        $this->assertEquals($expected, $list());
+
+        // una restricción UNIQUE posterior se crea como índice único, y no se confunde con los índices del XML
+        $this->assertTrue($this->engine->exec($this->link, $sqlite->sqlAddConstraint('pdfs_log', 'uniq_fs_both', 'UNIQUE (code, name)')));
+        $this->assertEquals($expected + ['uniq_fs_both' => 'UNIQUE'], $list());
+        $this->assertSame([], $this->engine->select($this->link, $sqlite->sqlIndexes('pdfs_log')));
+
+        $this->assertTrue($this->engine->exec($this->link, $sqlite->sqlDropConstraint('pdfs_log', ['name' => 'uniq_fs_both', 'type' => 'UNIQUE'])));
+        $this->assertEquals($expected, $list());
+    }
+
+    public function testConcurrentConnections(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'fs-sqlite-');
+        $links = [];
+        foreach ([0, 1] as $num) {
+            $links[$num] = new PDO('sqlite:' . $file);
+            $links[$num]->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $links[$num]->setAttribute(PDO::ATTR_TIMEOUT, 0);
+        }
+        $other = new SqliteEngine();
+
+        try {
+            $this->engine->exec($links[0], 'CREATE TABLE t5 (id INTEGER);');
+
+            // la transacción reserva la escritura al empezar: la segunda espera, en lugar de fallar a medias
+            $this->assertTrue($this->engine->beginTransaction($links[0]));
+            $this->assertFalse($other->beginTransaction($links[1]));
+            $this->assertStringContainsString('locked', $other->errorMessage($links[1]));
+            $this->assertFalse($other->inTransaction($links[1]));
+
+            // un commit bloqueado por un lector devuelve false, sin lanzar una excepción
+            $this->engine->exec($links[0], 'INSERT INTO t5 VALUES (1);');
+            $reader = $links[1]->query('SELECT 1 FROM sqlite_master UNION ALL SELECT 2;');
+            $reader->fetch();
+            $this->assertFalse($this->engine->commit($links[0]));
+            $this->assertTrue($this->engine->inTransaction($links[0]));
+            $reader = null;
+            $this->assertTrue($this->engine->commit($links[0]));
+            $this->assertTrue($other->beginTransaction($links[1]));
+            $this->assertTrue($other->rollback($links[1]));
+        } finally {
+            $links = [];
+            unlink($file);
+        }
+    }
+
     public function testDatabasePath(): void
     {
         $this->assertSame(':memory:', SqliteEngine::getDatabasePath(':memory:'));
@@ -222,7 +322,11 @@ final class SqliteEngineTest extends TestCase
             FS_FOLDER . DIRECTORY_SEPARATOR . 'MyFiles/fs.sqlite',
             SqliteEngine::getDatabasePath('MyFiles/fs.sqlite')
         );
-        $this->assertStringEndsWith('facturascripts.sqlite', SqliteEngine::getDatabasePath(''));
+
+        // sin carpeta, nunca en la raíz pública ni donde llegan los ficheros subidos
+        $folder = FS_FOLDER . DIRECTORY_SEPARATOR . 'MyFiles' . DIRECTORY_SEPARATOR . 'Database' . DIRECTORY_SEPARATOR;
+        $this->assertSame($folder . 'facturascripts.sqlite', SqliteEngine::getDatabasePath(''));
+        $this->assertSame($folder . 'fs', SqliteEngine::getDatabasePath('fs'));
     }
 
     public function testDatabasePathRejectsTraversal(): void

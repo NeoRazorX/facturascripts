@@ -189,10 +189,10 @@ class CodigoPostal extends ModelClass
         $columns = implode(',', array_map(function (string $name): string {
             return self::db()->escapeColumn($name);
         }, ['codpais', 'idprovincia', 'idciudad', 'number', 'creation_date']));
-        $isPostgres = 'postgresql' === Tools::config('db_type');
-        $insert = ($isPostgres ? 'INSERT INTO ' : 'INSERT IGNORE INTO ') . static::tableName()
+        $onConflict = in_array(Tools::config('db_type'), ['postgresql', 'sqlite'], true);
+        $insert = ($onConflict ? 'INSERT INTO ' : 'INSERT IGNORE INTO ') . static::tableName()
             . ' (' . $columns . ') VALUES ';
-        $suffix = $isPostgres ? ' ON CONFLICT DO NOTHING;' : ';';
+        $suffix = $onConflict ? ' ON CONFLICT DO NOTHING;' : ';';
 
         $before = static::count();
         $newTransaction = false === self::db()->inTransaction() && self::db()->beginTransaction();

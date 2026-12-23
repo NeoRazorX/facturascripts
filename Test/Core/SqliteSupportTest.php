@@ -20,6 +20,7 @@
 namespace FacturaScripts\Test\Core;
 
 use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\DbUpdater;
 use FacturaScripts\Core\Model\LogMessage;
 use FacturaScripts\Core\Tools;
@@ -90,6 +91,63 @@ final class SqliteSupportTest extends TestCase
         $this->assertTrue($reloaded->loadFromCode($log->id));
         $this->assertSame('updated from sqlite test', $reloaded->message);
         $this->assertTrue($reloaded->delete());
+    }
+
+    public function testSearchIgnoresCaseOfAccents(): void
+    {
+        if ($this->db()->type() !== 'sqlite') {
+            $this->markTestSkipped('SQLite-only test.');
+        }
+
+        $row = $this->db()->select("SELECT LOWER('ÁNGEL NÚÑEZ') AS name, LOWER(NULL) AS empty;")[0];
+        $this->assertSame('ángel núñez', $row['name']);
+        $this->assertNull($row['empty']);
+    }
+
+    public function testReferencedTableIsNotDropped(): void
+    {
+        if ($this->db()->type() !== 'sqlite') {
+            $this->markTestSkipped('SQLite-only test.');
+        }
+
+        $this->db()->exec('CREATE TABLE test_parent (id INTEGER PRIMARY KEY);'
+            . ' CREATE TABLE test_child (id INTEGER REFERENCES test_parent (id) ON DELETE CASCADE);'
+            . ' INSERT INTO test_parent VALUES (1); INSERT INTO test_child VALUES (1);');
+        try {
+            // sqlite borraría también las filas de la tabla hija
+            $this->assertFalse(DbUpdater::dropTable('test_parent'));
+            $this->assertCount(1, $this->db()->select('SELECT * FROM test_child;'));
+        } finally {
+            $this->assertTrue(DbUpdater::dropTable('test_child'));
+            $this->assertTrue(DbUpdater::dropTable('test_parent'));
+        }
+    }
+
+    public function testUnsupportedColumnChangesAreLogged(): void
+    {
+        if ($this->db()->type() !== 'sqlite') {
+            $this->markTestSkipped('SQLite-only test.');
+        }
+
+        DbUpdater::rebuild();
+        $column = ['name' => 'code', 'type' => 'character varying(10)', 'null' => 'YES', 'default' => null, 'rename' => ''];
+        $structure = ['columns' => ['code' => $column], 'constraints' => [], 'indexes' => []];
+        $this->assertTrue(DbUpdater::createTable('test_table', $structure));
+        try {
+            // comprobar de nuevo una tabla sin cambios no avisa de nada
+            DbUpdater::rebuild();
+            MiniLog::clear();
+            $this->assertTrue(DbUpdater::updateTable('test_table', $structure));
+            $this->assertSame([], MiniLog::read('', ['warning']));
+
+            DbUpdater::rebuild();
+            $structure['columns']['code']['type'] = 'character varying(50)';
+            $this->assertTrue(DbUpdater::updateTable('test_table', $structure));
+            $this->assertStringContainsString('test_table.code', MiniLog::read('', ['warning'])[0]['message']);
+        } finally {
+            MiniLog::clear();
+            DbUpdater::dropTable('test_table');
+        }
     }
 
     private function db(): DataBase

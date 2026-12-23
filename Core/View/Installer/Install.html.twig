@@ -26,6 +26,11 @@
 
             // Función para mostrar/ocultar campos según el tipo de base de datos
             function toggleDatabaseFields(dbType) {
+                // SQLite solo necesita el nombre: un campo obligatorio y vacío bloquearía el formulario
+                const isServer = dbType !== 'sqlite';
+                $('#fs_db_host, #db_port, #db_user').prop('required', isServer);
+                $('#fs_db_host, #db_port, #db_user, #fs_db_pass').closest('.col-md-12').toggle(isServer);
+
                 if (dbType === 'mysql') {
                     $('#db_port').val(3306);
                     $('#db_user').val('root');
