@@ -3,8 +3,17 @@ name: PHPUnit Tests - Country Configurations
 on:
   push:
     branches: [ master, main ]
+    paths-ignore: &ignored-paths
+      - '**.md'
+      - 'Core/Assets/**'
+      - 'Core/Translation/**'
   pull_request:
     branches: [ master, main ]
+    paths-ignore: *ignored-paths
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   DB_NAME: facturascripts_test

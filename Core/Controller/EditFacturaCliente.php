@@ -24,6 +24,7 @@ use FacturaScripts\Dinamic\Model\ReciboCliente;
 class EditFacturaCliente extends SalesController
 {
     private const VIEW_ACCOUNTS = 'ListAsiento';
+
     private const VIEW_RECEIPTS = 'ListReciboCliente';
 
     public function getModelClassName(): string
@@ -47,6 +48,25 @@ class EditFacturaCliente extends SalesController
     public function refundReasons(): array
     {
         return RefundReason::all();
+    }
+
+    /**
+     * Adds a warning message if the sum of the receipts is not equal
+     * to the total of the invoice.
+     *
+     * @param ReciboCliente[] $receipts
+     */
+    private function checkReceiptsTotal(array &$receipts): void
+    {
+        $total = 0.00;
+        foreach ($receipts as $row) {
+            $total += $row->importe;
+        }
+
+        $diff = $this->getModel()->total - $total;
+        if (abs($diff) > 0.01) {
+            Tools::log()->warning('invoice-receipts-diff', ['%diff%' => $diff]);
+        }
     }
 
     /**
@@ -84,14 +104,6 @@ class EditFacturaCliente extends SalesController
     }
 
     /**
-     * Add view for refund invoice.
-     */
-    private function createViewsRefunds(string $viewName = 'refunds'): void
-    {
-        $this->addHtmlView($viewName, 'Tab/RefundFacturaCliente', 'FacturaCliente', 'refunds', 'fa-solid fa-share-square');
-    }
-
-    /**
      * Add view for receipts of the invoice.
      *
      * @param string $viewName
@@ -126,6 +138,14 @@ class EditFacturaCliente extends SalesController
 
         // settings
         $this->setSettings($viewName, 'modalInsert', 'generate-receipts');
+    }
+
+    /**
+     * Add view for refund invoice.
+     */
+    private function createViewsRefunds(string $viewName = 'refunds'): void
+    {
+        $this->addHtmlView($viewName, 'Tab/RefundFacturaCliente', 'FacturaCliente', 'refunds', 'fa-solid fa-share-square');
     }
 
     /**
@@ -385,6 +405,14 @@ class EditFacturaCliente extends SalesController
                 $receipt->pagado = true;
                 $receipt->save();
             }
+
+            // recargamos la rectificativa: los recibos la han marcado como pagada en la base de datos
+            $newRefund->reload();
+
+            // si el total es 0 no tiene recibos que la marquen como pagada, así que la marcamos nosotros
+            if (empty($newRefund->total)) {
+                $newRefund->pagada = true;
+            }
         }
 
         // asignamos el estado de la factura
@@ -399,25 +427,6 @@ class EditFacturaCliente extends SalesController
         Tools::log()->notice('record-updated-correctly');
         $this->redirect($newRefund->url() . '&action=save-ok');
         return false;
-    }
-
-    /**
-     * Adds a warning message if the sum of the receipts is not equal
-     * to the total of the invoice.
-     *
-     * @param ReciboCliente[] $receipts
-     */
-    private function checkReceiptsTotal(array &$receipts): void
-    {
-        $total = 0.00;
-        foreach ($receipts as $row) {
-            $total += $row->importe;
-        }
-
-        $diff = $this->getModel()->total - $total;
-        if (abs($diff) > 0.01) {
-            Tools::log()->warning('invoice-receipts-diff', ['%diff%' => $diff]);
-        }
     }
 
     private function paidAction(): bool

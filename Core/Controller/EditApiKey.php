@@ -91,6 +91,9 @@ class EditApiKey extends EditController
         parent::createViews();
         $this->setTabsPosition('bottom');
 
+        // desactivamos el botón de imprimir
+        $this->tab($this->mainTabName())->setSettings('btnPrint', false);
+
         $this->createViewsAccess();
     }
 

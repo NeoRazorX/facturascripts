@@ -217,6 +217,72 @@ final class ApiSmokeTest extends TestCase
         }
     }
 
+    public function testApiRootOnlyListsAllowedResources(): void
+    {
+        $previousApiEnabled = Tools::settings('default', 'enable_api', false);
+        $apiKey = new ApiKey();
+        $pipes = [];
+        $process = null;
+
+        try {
+            Tools::settingsSet('default', 'enable_api', true);
+            Tools::settingsSave();
+            Cache::deleteMulti(ApiController::IP_LIST);
+
+            $apiKey->description = 'api-root-access-test';
+            $apiKey->fullaccess = false;
+            $this->assertTrue($apiKey->save(), 'can-not-create-api-key');
+
+            $port = $this->getFreePort();
+            $process = $this->startServer($port, $pipes);
+            $url = 'http://127.0.0.1:' . $port . '/api/3';
+
+            // esperamos a que arranque el servidor
+            for ($attempt = 0; $attempt < 30; $attempt++) {
+                if ($this->getWithRetry($url, $apiKey->apikey)->status() !== 0) {
+                    break;
+                }
+
+                usleep(100000);
+            }
+
+            // sin permisos, la lista está vacía
+            $this->assertSame([], $this->getRootResources($url, $apiKey->apikey));
+
+            // un registro sin ningún permiso activo no da acceso, y basta con uno para aparecer
+            $permissions = [
+                'almacenes' => [false, false, false, false],
+                'divisas' => [true, false, false, false],
+                'crearFacturaCliente' => [false, true, false, false],
+                'pais' => [false, false, true, false],
+                'series' => [false, false, false, true],
+                'recurso-inexistente' => [true, true, true, true]
+            ];
+            foreach ($permissions as $resource => [$get, $post, $put, $delete]) {
+                $this->assertTrue($apiKey->addAccess($resource), 'can-not-add-access');
+                $access = $apiKey->getAccess($resource);
+                $access->allowget = $get;
+                $access->allowpost = $post;
+                $access->allowput = $put;
+                $access->allowdelete = $delete;
+                $this->assertTrue($access->save(), 'can-not-save-access');
+            }
+
+            $expected = ['crearFacturaCliente', 'divisas', 'pais', 'series'];
+            $this->assertSame($expected, $this->getRootResources($url, $apiKey->apikey));
+        } finally {
+            $this->stopServer($process, $pipes);
+
+            if ($apiKey->exists()) {
+                $apiKey->delete();
+            }
+
+            Tools::settingsSet('default', 'enable_api', $previousApiEnabled);
+            Tools::settingsSave();
+            Cache::deleteMulti(ApiController::IP_LIST);
+        }
+    }
+
     private function assertUnauthorized(string $url, ?string $token): void
     {
         $request = Http::get($url)->setTimeout(2);
@@ -247,6 +313,17 @@ final class ApiSmokeTest extends TestCase
         fclose($socket);
 
         return (int)substr($address, strrpos($address, ':') + 1);
+    }
+
+    private function getRootResources(string $url, string $token): array
+    {
+        $request = $this->getWithRetry($url, $token);
+        $this->assertSame(Response::HTTP_OK, $request->status(), $request->errorMessage());
+
+        $data = json_decode($request->body(), true);
+        $this->assertIsArray($data['resources'] ?? null, 'api-response-without-resources');
+
+        return $data['resources'];
     }
 
     private function getServerOutput(array $pipes): string

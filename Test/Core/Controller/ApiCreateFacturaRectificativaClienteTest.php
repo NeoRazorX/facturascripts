@@ -117,6 +117,134 @@ final class ApiCreateFacturaRectificativaClienteTest extends TestCase
         $this->assertTrue($subject->delete(), 'can-not-delete-customer');
     }
 
+    public function testRefundFreeLineOfPaidInvoice(): void
+    {
+        // creamos una factura con una línea normal y otra gratuita, y pagamos sus recibos
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-invoice');
+        $freeLine = $invoice->getNewLine();
+        $freeLine->cantidad = 1;
+        $freeLine->descripcion = 'free';
+        $freeLine->pvpunitario = 0;
+        $this->assertTrue($freeLine->save(), 'can-not-save-free-line');
+        foreach ($invoice->getReceipts() as $receipt) {
+            $receipt->pagado = true;
+            $this->assertTrue($receipt->save(), 'can-not-pay-receipt');
+        }
+        $this->assertTrue($invoice->reload(), 'can-not-reload-invoice');
+        $this->assertTrue($invoice->pagada, 'invoice-should-be-paid');
+
+        // devolvemos solo la línea gratuita: la rectificativa no tiene recibos, pero debe quedar pagada
+        $result = $this->callApi([
+            'idfactura' => $invoice->idfactura,
+            'fecha' => Tools::date(),
+            'refund_' . $freeLine->idlinea => 1,
+        ]);
+        $this->assertEquals(Response::HTTP_OK, $result['code'], 'refund-free-line-failed');
+        $this->assertTrue($result['body']['doc']['pagada'], 'response-should-be-paid');
+        $refunds = FacturaCliente::all([Where::eq('idfacturarect', $invoice->idfactura)]);
+        $this->assertCount(1, $refunds, 'refund-not-created');
+        $this->assertEquals(0, $refunds[0]->total, 'refund-total-should-be-zero');
+        $this->assertEmpty($refunds[0]->getReceipts(), 'refund-should-not-have-receipts');
+        $this->assertTrue($refunds[0]->pagada, 'refund-should-be-paid');
+
+        // limpiamos (primero la rectificativa, luego la original)
+        $this->deleteRefund($refunds[0]);
+        $invoice->reload();
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
+        $this->assertTrue($subject->delete(), 'can-not-delete-customer');
+    }
+
+    public function testRefundPaidInvoice(): void
+    {
+        // creamos una factura con una línea y pagamos sus recibos
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-invoice');
+        foreach ($invoice->getReceipts() as $receipt) {
+            $receipt->pagado = true;
+            $this->assertTrue($receipt->save(), 'can-not-pay-receipt');
+        }
+        $this->assertTrue($invoice->reload(), 'can-not-reload-invoice');
+        $this->assertTrue($invoice->pagada, 'invoice-should-be-paid');
+
+        // la rectificativa debe quedar pagada, igual que sus recibos
+        $result = $this->callApi(['idfactura' => $invoice->idfactura, 'fecha' => Tools::date()]);
+        $this->assertEquals(Response::HTTP_OK, $result['code'], 'refund-paid-invoice-failed');
+        $this->assertTrue($result['body']['doc']['pagada'], 'response-should-be-paid');
+        $refunds = FacturaCliente::all([Where::eq('idfacturarect', $invoice->idfactura)]);
+        $this->assertCount(1, $refunds, 'refund-not-created');
+        $receipts = $refunds[0]->getReceipts();
+        $this->assertNotEmpty($receipts, 'refund-without-receipts');
+        foreach ($receipts as $receipt) {
+            $this->assertTrue($receipt->pagado, 'refund-receipt-should-be-paid');
+        }
+        $this->assertTrue($refunds[0]->pagada, 'refund-should-be-paid');
+
+        // limpiamos (primero la rectificativa, luego la original)
+        $this->deleteRefund($refunds[0]);
+        $invoice->reload();
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
+        $this->assertTrue($subject->delete(), 'can-not-delete-customer');
+    }
+
+    public function testRefundUnknownLineFails(): void
+    {
+        // creamos una factura con una línea
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-invoice');
+        $lines = $invoice->getLines();
+        $this->assertCount(1, $lines, 'bad-invoice-lines-count');
+
+        // un refund_X que no es el idlinea de ninguna línea debe rechazarse, no rectificar toda la factura
+        $badKey = 'refund_' . ($lines[0]->idlinea + 1000);
+        $result = $this->callApi([
+            'idfactura' => $invoice->idfactura,
+            'fecha' => Tools::date(),
+            $badKey => 1,
+        ]);
+        $this->assertEquals(Response::HTTP_BAD_REQUEST, $result['code'], 'refund-unknown-line-should-fail');
+        $this->assertStringContainsString($badKey, $result['body']['message'] ?? '', 'error-should-name-the-key');
+
+        // no se ha creado ninguna rectificativa y la factura sigue editable
+        $refunds = FacturaCliente::all([Where::eq('idfacturarect', $invoice->idfactura)]);
+        $this->assertCount(0, $refunds, 'refund-created');
+        $this->assertTrue($invoice->reload(), 'can-not-reload-invoice');
+        $this->assertTrue($invoice->editable, 'invoice-should-stay-editable');
+
+        // limpiamos
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
+        $this->assertTrue($subject->delete(), 'can-not-delete-customer');
+    }
+
+    public function testRefundWithoutHour(): void
+    {
+        // creamos una factura con una línea
+        $invoice = $this->getRandomCustomerInvoice();
+        $this->assertTrue($invoice->exists(), 'can-not-create-invoice');
+
+        // la hora es opcional: sin ella debe crearse la rectificativa con la hora actual
+        $result = $this->callApi(['idfactura' => $invoice->idfactura, 'fecha' => Tools::date()]);
+        $this->assertEquals(Response::HTTP_OK, $result['code'], 'refund-without-hour-failed');
+
+        $refunds = FacturaCliente::all([Where::eq('idfacturarect', $invoice->idfactura)]);
+        $this->assertCount(1, $refunds, 'refund-not-created');
+        $this->assertNotEmpty($refunds[0]->hora, 'refund-without-hour');
+
+        // limpiamos (primero la rectificativa, luego la original)
+        $this->deleteRefund($refunds[0]);
+        $invoice->reload();
+        $subject = $invoice->getSubject();
+        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
+        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
+        $this->assertTrue($subject->delete(), 'can-not-delete-customer');
+    }
+
     public function testRefundWithReason(): void
     {
         // creamos una factura con una línea
@@ -188,78 +316,6 @@ final class ApiCreateFacturaRectificativaClienteTest extends TestCase
         $this->assertTrue($subject->delete(), 'can-not-delete-customer');
     }
 
-    public function testRefundUnknownLineFails(): void
-    {
-        // creamos una factura con una línea
-        $invoice = $this->getRandomCustomerInvoice();
-        $this->assertTrue($invoice->exists(), 'can-not-create-invoice');
-        $lines = $invoice->getLines();
-        $this->assertCount(1, $lines, 'bad-invoice-lines-count');
-
-        // un refund_X que no es el idlinea de ninguna línea debe rechazarse, no rectificar toda la factura
-        $badKey = 'refund_' . ($lines[0]->idlinea + 1000);
-        $result = $this->callApi([
-            'idfactura' => $invoice->idfactura,
-            'fecha' => Tools::date(),
-            $badKey => 1,
-        ]);
-        $this->assertEquals(Response::HTTP_BAD_REQUEST, $result['code'], 'refund-unknown-line-should-fail');
-        $this->assertStringContainsString($badKey, $result['body']['message'] ?? '', 'error-should-name-the-key');
-
-        // no se ha creado ninguna rectificativa y la factura sigue editable
-        $refunds = FacturaCliente::all([Where::eq('idfacturarect', $invoice->idfactura)]);
-        $this->assertCount(0, $refunds, 'refund-created');
-        $this->assertTrue($invoice->reload(), 'can-not-reload-invoice');
-        $this->assertTrue($invoice->editable, 'invoice-should-stay-editable');
-
-        // limpiamos
-        $subject = $invoice->getSubject();
-        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
-        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
-        $this->assertTrue($subject->delete(), 'can-not-delete-customer');
-    }
-
-    public function testRefundWithoutHour(): void
-    {
-        // creamos una factura con una línea
-        $invoice = $this->getRandomCustomerInvoice();
-        $this->assertTrue($invoice->exists(), 'can-not-create-invoice');
-
-        // la hora es opcional: sin ella debe crearse la rectificativa con la hora actual
-        $result = $this->callApi(['idfactura' => $invoice->idfactura, 'fecha' => Tools::date()]);
-        $this->assertEquals(Response::HTTP_OK, $result['code'], 'refund-without-hour-failed');
-
-        $refunds = FacturaCliente::all([Where::eq('idfacturarect', $invoice->idfactura)]);
-        $this->assertCount(1, $refunds, 'refund-not-created');
-        $this->assertNotEmpty($refunds[0]->hora, 'refund-without-hour');
-
-        // limpiamos (primero la rectificativa, luego la original)
-        $this->deleteRefund($refunds[0]);
-        $invoice->reload();
-        $subject = $invoice->getSubject();
-        $this->assertTrue($invoice->delete(), 'can-not-delete-invoice');
-        $this->assertTrue($subject->getDefaultAddress()->delete(), 'can-not-delete-contact');
-        $this->assertTrue($subject->delete(), 'can-not-delete-customer');
-    }
-
-    /**
-     * Elimina una rectificativa, devolviéndola antes a un estado editable si hace falta.
-     */
-    private function deleteRefund(FacturaCliente $refund): void
-    {
-        if (false === $refund->editable) {
-            foreach ($refund->getAvailableStatus() as $status) {
-                if ($status->editable && $status->activo) {
-                    $refund->idestado = $status->idestado;
-                    $this->assertTrue($refund->save(), 'can-not-unlock-refund');
-                    break;
-                }
-            }
-        }
-
-        $this->assertTrue($refund->delete(), 'can-not-delete-refund');
-    }
-
     /**
      * Ejecuta el controlador ApiCreateFacturaRectificativaCliente simulando una
      * petición POST, evitando la validación de token (que pertenece a
@@ -300,6 +356,24 @@ final class ApiCreateFacturaRectificativaClienteTest extends TestCase
         $_SERVER['REQUEST_METHOD'] = 'GET';
 
         return $result;
+    }
+
+    /**
+     * Elimina una rectificativa, devolviéndola antes a un estado editable si hace falta.
+     */
+    private function deleteRefund(FacturaCliente $refund): void
+    {
+        if (false === $refund->editable) {
+            foreach ($refund->getAvailableStatus() as $status) {
+                if ($status->editable && $status->activo) {
+                    $refund->idestado = $status->idestado;
+                    $this->assertTrue($refund->save(), 'can-not-unlock-refund');
+                    break;
+                }
+            }
+        }
+
+        $this->assertTrue($refund->delete(), 'can-not-delete-refund');
     }
 
     protected function tearDown(): void

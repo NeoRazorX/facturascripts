@@ -31,43 +31,6 @@ use FacturaScripts\Dinamic\Model\FacturaCliente;
  */
 class ApiCreateFacturaRectificativaCliente extends ApiController
 {
-    protected function runResource(): void
-    {
-        // si el método no es POST o PUT, devolvemos un error
-        if (!in_array($this->request->method(), ['POST', 'PUT'])) {
-            $this->response
-                ->setHttpCode(Response::HTTP_METHOD_NOT_ALLOWED)
-                ->json([
-                    'status' => 'error',
-                    'message' => 'Method not allowed',
-                ]);
-            return;
-        }
-
-        // comprobamos que los datos obligatorios nos llegan en la request
-        $required_fields = ['idfactura', 'fecha'];
-        foreach ($required_fields as $field) {
-            $value = $this->request->input($field);
-            if (empty($value)) {
-                $this->response
-                    ->setHttpCode(Response::HTTP_BAD_REQUEST)
-                    ->json([
-                        'status' => 'error',
-                        'message' => $field . ' field is required',
-                    ]);
-                return;
-            }
-        }
-
-        $invoice = $this->newRefundAction();
-        if ($invoice) {
-            $this->response->json([
-                'doc' => $invoice->toArray(),
-                'lines' => $invoice->getLines(),
-            ]);
-        }
-    }
-
     protected function newRefundAction(): ?FacturaCliente
     {
         $invoice = new FacturaCliente();
@@ -191,6 +154,14 @@ class ApiCreateFacturaRectificativaCliente extends ApiController
                 $receipt->pagado = true;
                 $receipt->save();
             }
+
+            // recargamos la rectificativa: los recibos la han marcado como pagada en la base de datos
+            $newRefund->reload();
+
+            // si el total es 0 no tiene recibos que la marquen como pagada, así que la marcamos nosotros
+            if (empty($newRefund->total)) {
+                $newRefund->pagada = true;
+            }
         }
 
         // asignamos el estado indicado; si no se indica, conserva el de la factura original
@@ -208,6 +179,43 @@ class ApiCreateFacturaRectificativaCliente extends ApiController
         Tools::log()->notice('record-updated-correctly');
 
         return $newRefund;
+    }
+
+    protected function runResource(): void
+    {
+        // si el método no es POST o PUT, devolvemos un error
+        if (!in_array($this->request->method(), ['POST', 'PUT'])) {
+            $this->response
+                ->setHttpCode(Response::HTTP_METHOD_NOT_ALLOWED)
+                ->json([
+                    'status' => 'error',
+                    'message' => 'Method not allowed',
+                ]);
+            return;
+        }
+
+        // comprobamos que los datos obligatorios nos llegan en la request
+        $required_fields = ['idfactura', 'fecha'];
+        foreach ($required_fields as $field) {
+            $value = $this->request->input($field);
+            if (empty($value)) {
+                $this->response
+                    ->setHttpCode(Response::HTTP_BAD_REQUEST)
+                    ->json([
+                        'status' => 'error',
+                        'message' => $field . ' field is required',
+                    ]);
+                return;
+            }
+        }
+
+        $invoice = $this->newRefundAction();
+        if ($invoice) {
+            $this->response->json([
+                'doc' => $invoice->toArray(),
+                'lines' => $invoice->getLines(),
+            ]);
+        }
     }
 
     private function sendError(string $message, int $http_code, array $params = []): void

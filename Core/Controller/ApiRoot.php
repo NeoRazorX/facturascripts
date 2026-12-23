@@ -56,10 +56,36 @@ class ApiRoot extends ApiController
         // eliminando duplicados
         $resources = array_unique(array_merge(self::$custom_resources, array_keys($map)));
 
+        // mostramos solamente los recursos a los que tiene acceso la clave
+        $resources = $this->filterAllowedResources($resources);
+
         // ordenamos
         sort($resources);
 
         $this->response->json(['resources' => $resources]);
+    }
+
+    /**
+     * Devuelve los recursos sobre los que la API key tiene, al menos, un permiso.
+     *
+     * @param string[] $resources
+     *
+     * @return string[]
+     */
+    private function filterAllowedResources(array $resources): array
+    {
+        if ($this->apiKey->fullaccess) {
+            return $resources;
+        }
+
+        $allowed = [];
+        foreach ($this->apiKey->getAccesses() as $access) {
+            if ($access->allowget || $access->allowpost || $access->allowput || $access->allowdelete) {
+                $allowed[] = $access->resource;
+            }
+        }
+
+        return array_intersect($resources, $allowed);
     }
 
     protected function getResourcesMap(): array
