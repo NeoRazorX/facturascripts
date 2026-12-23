@@ -116,6 +116,7 @@ class SalesModalHTML
     public static function render(SalesDocument $model, string $url): string
     {
         self::$codalmacen = $model->codalmacen;
+        self::$codcliente = $model->codcliente;
         self::$idempresa = $model->idempresa;
 
         if (empty($model->id()) && !$model->editable) {
@@ -239,7 +240,7 @@ class SalesModalHTML
             $options .= '<option value="' . $fam->codfamilia . '">' . $fam->descripcion . '</option>';
 
             // añadimos las subfamilias de forma recursiva
-            $options .= static::subfamilias($fam);
+            $options .= self::subfamilias($fam);
         }
 
         return '<select name="fp_codfamilia" class="form-select" onchange="return salesFormAction(\'find-product\', \'0\');">'
@@ -573,7 +574,7 @@ class SalesModalHTML
         $familyOptions = '<option value="">------</option>';
         foreach (Familias::children() as $fam) {
             $familyOptions .= '<option value="' . static::html($fam->codfamilia) . '">' . static::html($fam->descripcion) . '</option>'
-                . static::subfamilias($fam);
+                . self::subfamilias($fam);
         }
 
         $manufacturerOptions = '<option value="">------</option>';
@@ -917,7 +918,7 @@ class SalesModalHTML
                 . '</option>';
 
             // añadimos las subfamilias de forma recursiva
-            $options .= static::subfamilias($fam, $level + 1, $visited);
+            $options .= self::subfamilias($fam, $level + 1, $visited);
         }
 
         return $options;

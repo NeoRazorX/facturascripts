@@ -25,6 +25,7 @@ use FacturaScripts\Core\Lib\ProductType;
 use FacturaScripts\Core\Model\Atributo;
 use FacturaScripts\Core\Model\Cliente;
 use FacturaScripts\Core\Model\FacturaCliente;
+use FacturaScripts\Core\Model\Familia;
 use FacturaScripts\Core\Model\PagoCliente;
 use FacturaScripts\Core\Model\PresupuestoCliente;
 use FacturaScripts\Core\Model\Producto;
@@ -142,6 +143,54 @@ final class SalesModalHTMLTest extends TestCase
         $html = $this->findProducts($this->product->referencia, false);
         $this->assertStringContainsString($row, $html);
         $this->assertStringNotContainsString($row, $modal::renderProductList());
+    }
+
+    public function testProductFiltersKnowTheCustomerOnFirstRender(): void
+    {
+        $modal = new class extends SalesModalHTML {
+            /** @var array */
+            public static $customers = [];
+
+            protected static function productFilters(): array
+            {
+                self::$customers[] = self::$codcliente;
+                return [];
+            }
+        };
+
+        $user = new User();
+        $user->nick = 'modal-test';
+        Session::set('user', $user);
+
+        // el formulario se pinta antes de cualquier búsqueda
+        $invoice = new FacturaCliente();
+        $invoice->setSubject($this->customer);
+        $modal::render($invoice, '');
+        $this->assertSame([$this->customer->codcliente], $modal::$customers);
+    }
+
+    public function testModalCanBeExtendedWithItsOwnSubfamilias(): void
+    {
+        $modal = new class extends SalesModalHTML {
+            public static function options(): string
+            {
+                return static::familias();
+            }
+
+            private static function subfamilias(): string
+            {
+                return '';
+            }
+        };
+
+        $family = new Familia();
+        $family->descripcion = 'Familia ' . mt_rand(1, 99999);
+        $this->assertTrue($family->save(), 'family-cant-save');
+        try {
+            $this->assertStringContainsString($family->descripcion, $modal::options());
+        } finally {
+            $family->delete();
+        }
     }
 
     public function testFindByAttributeValue(): void
