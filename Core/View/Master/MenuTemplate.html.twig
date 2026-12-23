@@ -126,11 +126,20 @@
                                 <i class="fa-solid fa-chalkboard-teacher" aria-hidden="true"></i>
                             </a>
                         </li>
-                        <li class="nav-item" title="{{ trans('help') }}">
-                            <a class="nav-link" id="menuIconHelp" rel="nofollow" target="_blank"
-                               href="https://facturascripts.com/ayuda?controller={{ controllerName }}">
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle" href="#" data-bs-toggle="dropdown"
+                               aria-haspopup="true" aria-expanded="false" id="menuIconHelp" title="{{ trans('help') }}">
                                 <i class="fa-solid fa-question-circle" aria-hidden="true"></i>
                             </a>
+                            <div class="dropdown-menu dropdown-menu-end" aria-labelledby="menuIconHelp" style="width: 300px;">
+                                <a class="dropdown-item text-wrap" rel="nofollow noopener" target="_blank"
+                                   href="https://facturascripts.com/ayuda?controller={{ controllerName }}&utm_source=Menu">
+                                    <i class="fa-solid fa-book-open fa-fw me-1" aria-hidden="true"></i> {{ trans('help-this-page') }}
+                                </a>
+                                <div class="dropdown-divider"></div>
+                                {% from 'Macro/Utils.html.twig' import helpLinks as showHelpLinks %}
+                                {{ showHelpLinks('Menu', 'dropdown-item text-wrap') }}
+                            </div>
                         </li>
                         <li class="nav-item dropdown">
                             <a class="nav-link dropdown-toggle mr-md-2" href="#" data-bs-toggle="dropdown"

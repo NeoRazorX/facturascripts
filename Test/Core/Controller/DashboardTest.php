@@ -20,12 +20,40 @@
 namespace FacturaScripts\Test\Core\Controller;
 
 use FacturaScripts\Core\Controller\Dashboard;
+use FacturaScripts\Core\DataSrc\Empresas;
+use FacturaScripts\Core\Plugins;
 use FacturaScripts\Dinamic\Model\User;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 
 final class DashboardTest extends TestCase
 {
+    public function testFirstStepsForAdminOnly(): void
+    {
+        $method = new ReflectionMethod(Dashboard::class, 'loadFirstSteps');
+
+        foreach ([true, false] as $admin) {
+            $controller = new Dashboard('Dashboard', '/Dashboard');
+            $controller->empresa = Empresas::default();
+            $controller->user = new User();
+            $controller->user->admin = $admin;
+            $method->invoke($controller);
+
+            // solo el administrador puede instalar plugins y registrar la instalación
+            $steps = array_column($controller->firstSteps, null, 'label');
+            $this->assertSame($admin, isset($steps['reports']));
+            $this->assertSame($admin, isset($steps['register-install-ad']));
+            $this->assertCount(
+                $controller->firstStepsCompleted,
+                array_filter($controller->firstSteps, fn (array $step) => $step['complete'])
+            );
+            if ($admin) {
+                $this->assertSame(Plugins::isEnabled('Informes'), $steps['reports']['complete']);
+                $this->assertFalse($steps['register-install-ad']['complete']);
+            }
+        }
+    }
+
     public function testNonAdminDoesNotSeeBackupWarning(): void
     {
         $controller = new Dashboard('Dashboard', '/Dashboard');
