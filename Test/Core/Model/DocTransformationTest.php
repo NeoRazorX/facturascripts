@@ -69,8 +69,11 @@ final class DocTransformationTest extends TestCase
             $db->exec('SET enable_seqscan = off;');
         }
 
+        // en SQLite, EXPLAIN a secas devuelve el bytecode, sin los nombres de los índices
+        $explain = $db->type() === 'sqlite' ? 'EXPLAIN QUERY PLAN' : 'EXPLAIN';
+
         foreach (self::INDEXES as $name => [$modelColumn, $idColumn]) {
-            $sql = 'EXPLAIN SELECT * FROM ' . DocTransformation::tableName()
+            $sql = $explain . ' SELECT * FROM ' . DocTransformation::tableName()
                 . ' WHERE ' . $modelColumn . ' = ' . $db->var2str('AlbaranCliente')
                 . ' AND ' . $idColumn . ' = 1;';
             $plan = json_encode($db->select($sql));

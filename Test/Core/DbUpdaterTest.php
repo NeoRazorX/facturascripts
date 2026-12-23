@@ -445,6 +445,10 @@ final class DbUpdaterTest extends TestCase
 
     public function testCreateTableDefersForeignKeyToMissingTable(): void
     {
+        if ($this->db()->type() === 'sqlite') {
+            $this->markTestSkipped('SQLite support keeps schema updates limited to create, rename and index changes.');
+        }
+
         if (false === Tools::config('db_foreign_keys')) {
             $this->markTestSkipped('Foreign keys are disabled.');
         }
@@ -482,6 +486,10 @@ final class DbUpdaterTest extends TestCase
 
     public function testUpdateTableDefersForeignKeyToMissingTable(): void
     {
+        if ($this->db()->type() === 'sqlite') {
+            $this->markTestSkipped('SQLite support keeps schema updates limited to create, rename and index changes.');
+        }
+
         if (false === Tools::config('db_foreign_keys')) {
             $this->markTestSkipped('Foreign keys are disabled.');
         }
