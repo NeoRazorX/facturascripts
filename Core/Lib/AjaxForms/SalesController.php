@@ -571,9 +571,16 @@ abstract class SalesController extends PanelController
             return;
         }
 
+        // sin documento no hay nada que exportar
+        $model = $this->views[static::MAIN_VIEW_NAME]->model;
+        if (empty($model->id())) {
+            Tools::log()->warning('record-not-found');
+            return;
+        }
+
         $this->setTemplate(false);
 
-        $subjectLang = $this->views[static::MAIN_VIEW_NAME]->model->getSubject()->langcode;
+        $subjectLang = $model->getSubject()->langcode;
         $requestLang = $this->request->input('langcode');
         $langCode = $requestLang ?? $subjectLang ?? '';
 
@@ -583,7 +590,7 @@ abstract class SalesController extends PanelController
             (int)$this->request->input('idformat', ''),
             $langCode
         );
-        $this->exportManager->addBusinessDocPage($this->views[static::MAIN_VIEW_NAME]->model);
+        $this->exportManager->addBusinessDocPage($model);
         $this->exportManager->show($this->response);
     }
 
