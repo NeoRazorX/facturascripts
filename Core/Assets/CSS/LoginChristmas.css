@@ -1,0 +1,39 @@
+.login-hat {
+    position: absolute;
+    top: -18%;
+    left: 0;
+    width: 26%;
+    pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    body::before,
+    body::after {
+        content: "";
+        position: fixed;
+        inset: -300px 0 0;
+        z-index: -1;
+        pointer-events: none;
+        background-image:
+            radial-gradient(circle at 12% 18%, #fff 1px, transparent 2px),
+            radial-gradient(circle at 78% 32%, #fff 1.5px, transparent 2.5px),
+            radial-gradient(circle at 38% 67%, #fff 2px, transparent 3px),
+            radial-gradient(circle at 91% 89%, #fff 1px, transparent 2px);
+        background-size: 360px 300px;
+        opacity: .55;
+        animation: login-snow 12s linear infinite;
+    }
+
+    body::after {
+        background-size: 250px 300px;
+        background-position: 70px 120px;
+        opacity: .25;
+        animation-duration: 21s;
+    }
+}
+
+@keyframes login-snow {
+    to {
+        transform: translateY(300px);
+    }
+}
