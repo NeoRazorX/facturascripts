@@ -272,4 +272,17 @@ trait RandomDataTrait
 
         return $warehouse;
     }
+
+    /**
+     * Deja al usuario sin roles: al crearlo recibe el rol por defecto, si está configurado,
+     * y los tests de permisos necesitan un usuario sin acceso a ninguna página.
+     */
+    protected function removeUserRoles(User $user): void
+    {
+        foreach ($user->getRoles() as $role) {
+            if (false === $user->removeRole($role->codrole)) {
+                throw new Exception('Failed to remove role ' . $role->codrole);
+            }
+        }
+    }
 }

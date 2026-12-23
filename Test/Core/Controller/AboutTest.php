@@ -40,7 +40,6 @@ final class AboutTest extends TestCase
 
         try {
             $method = new ReflectionMethod(About::class, 'getData');
-            $method->setAccessible(true);
             $data = $method->invoke(new About('About', '/About'));
         } finally {
             unlink($file);

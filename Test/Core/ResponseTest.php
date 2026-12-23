@@ -65,7 +65,6 @@ final class ResponseTest extends TestCase
     {
         $originalServer = $_SERVER;
         $cookiesProperty = (new ReflectionClass(Response::class))->getProperty('cookies');
-        $cookiesProperty->setAccessible(true);
 
         try {
             $response = new Response();

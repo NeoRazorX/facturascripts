@@ -34,7 +34,6 @@ final class EditAsientoTest extends TestCase
         // una petición sin el campo data no debe provocar un TypeError: el asiento se queda como estaba
         $controller = new EditAsiento('EditAsiento', '/EditAsiento');
         $method = new ReflectionMethod(EditAsiento::class, 'applyMainFormData');
-        $method->setAccessible(true);
 
         $model = new Asiento();
         $model->concepto = 'test sin datos';

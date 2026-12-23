@@ -168,6 +168,7 @@ final class SalesOwnerDataTest extends TestCase
         $this->user = $this->getRandomUser();
         $this->user->codagente = $this->ownAgent->codagente;
         $this->assertTrue($this->user->save());
+        $this->removeUserRoles($this->user);
     }
 
     protected function tearDown(): void

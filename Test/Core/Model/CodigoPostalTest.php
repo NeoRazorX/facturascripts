@@ -430,11 +430,12 @@ final class CodigoPostalTest extends TestCase
     {
         // necesitamos las ciudades de España instaladas y la tabla de códigos postales vacía
         $db = new DataBase();
-        $cities = Ciudad::table()
-            ->whereEq('ciudad', 'Zurgena')
-            ->whereEq('idciudad', 8140)
-            ->count();
-        if ($cities !== 1 || CodigoPostal::count() > 0) {
+        $rows = CSVImport::readFile(self::SPAIN_DATA . 'codigos_postales.csv')->data;
+        $cityIds = array_unique(array_map('intval', array_column($rows, 'idciudad')));
+
+        // una instalación antigua puede no tener las últimas ciudades añadidas al archivo
+        $installed = array_map('intval', array_column(Ciudad::table()->select('idciudad')->get(), 'idciudad'));
+        if (count(array_diff($cityIds, $installed)) > 0 || CodigoPostal::count() > 0) {
             $this->markTestSkipped('Spain cities are not installed or there are zip codes.');
         }
 

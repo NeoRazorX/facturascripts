@@ -88,6 +88,7 @@ final class ActiveTabTest extends TestCase
 
         $this->user = $this->getRandomUser();
         $this->assertTrue($this->user->save(), 'can-not-save-user');
+        $this->removeUserRoles($this->user);
 
         $this->customer = $this->getRandomCustomer('ActiveTabTest');
         $this->assertTrue($this->customer->save(), 'can-not-save-customer');

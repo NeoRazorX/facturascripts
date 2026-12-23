@@ -72,6 +72,7 @@ final class DocumentStitcherTest extends TestCase
         $this->assertTrue($admin->save(), 'can-not-save-user');
         $employee = $this->getRandomUser();
         $this->assertTrue($employee->save(), 'can-not-save-user');
+        $this->removeUserRoles($employee);
 
         $pageCreated = false;
         if (false === Page::nameExists('EditPedidoCliente')) {
