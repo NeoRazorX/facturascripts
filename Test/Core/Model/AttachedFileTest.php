@@ -319,6 +319,48 @@ final class AttachedFileTest extends TestCase
         $this->assertFalse(file_exists($file->getFullPath()), 'file-not-removed');
     }
 
+    public function testStorageLimitCountsNewFileOnce(): void
+    {
+        $source = FS_FOLDER . '/Test/__files/product_image.jpg';
+        $name = 'storage_limit_test.jpg';
+        $path = FS_FOLDER . '/MyFiles/' . $name;
+
+        $model = new AttachedFileWithLimit();
+
+        // el espacio ocupado con el archivo ya copiado es exactamente el necesario
+        $this->assertTrue(copy($source, $path), 'File not copied');
+        $dbSize = 0;
+        foreach (AttachedFile::all() as $file) {
+            $dbSize += $file->size;
+        }
+        Cache::delete(AttachedFile::STORAGE_USED_KEY);
+        $needed = max($dbSize + filesize($path), Tools::folderSize(Tools::folder('MyFiles')));
+
+        // con un byte menos se rechaza
+        AttachedFileWithLimit::$limit = $needed - 1;
+        $model->path = $name;
+        $this->assertFalse($model->save(), 'file-should-exceed-the-limit');
+        $this->assertFileDoesNotExist($path);
+        MiniLog::clear();
+
+        // con el espacio justo se acepta (dejamos margen para los archivos de caché)
+        $this->assertTrue(copy($source, $path), 'File not copied');
+        AttachedFileWithLimit::$limit = $needed + (int)(filesize($path) / 2);
+        $model->clear();
+        $model->path = $name;
+        $this->assertTrue($model->save(), 'can-not-save-file');
+        $this->assertTrue($model->delete(), 'can-not-delete-file');
+    }
+
+    public function testStorageUsedWithExclusionsSkipsCache(): void
+    {
+        // un cálculo con exclusiones no lee la caché del total ni la sobrescribe
+        Cache::set(AttachedFile::STORAGE_USED_KEY, 5000000000.5);
+        $this->assertNotSame(5000000000.5, AttachedFile::getStorageUsed([1]));
+        $this->assertSame(5000000000.5, AttachedFile::getStorageUsed());
+        Cache::delete(AttachedFile::STORAGE_USED_KEY);
+    }
+
     public function testStorageUsedAcceptsFloat(): void
     {
         // en sistemas de 32 bits el tamaño es float a partir de 2 GB: no debe provocar un TypeError
@@ -334,5 +376,19 @@ final class AttachedFileTest extends TestCase
     protected function tearDown(): void
     {
         $this->logErrors();
+    }
+}
+
+/**
+ * Adjunto con un límite de almacenamiento configurable desde los tests.
+ */
+class AttachedFileWithLimit extends AttachedFile
+{
+    /** @var int|float */
+    public static $limit = 0;
+
+    public static function getStorageLimit(): int|float
+    {
+        return self::$limit;
     }
 }

@@ -379,6 +379,8 @@ class Tools
 
     /**
      * Calcula el tamaño total de una carpeta y su contenido, excluyendo archivos y carpetas especificados.
+     * Los enlaces simbólicos que contiene no se siguen ni se suman, para no contar dos veces el mismo
+     * archivo ni entrar en bucles.
      *
      * @param string $folder La ruta de la carpeta cuyo tamaño se desea calcular.
      * @param array $exclude Lista de archivos y carpetas a excluir del cálculo. Por defecto, incluye `.DS_Store` y `.well-known`.
@@ -398,7 +400,9 @@ class Tools
         $files = array_diff($scan, $exclude);
         foreach ($files as $file) {
             $newFile = $folder . DIRECTORY_SEPARATOR . $file;
-            if (is_dir($newFile)) {
+            if (is_link($newFile)) {
+                continue;
+            } elseif (is_dir($newFile)) {
                 $size += static::folderSize($newFile, $exclude);
             } else {
                 $size += filesize($newFile);
