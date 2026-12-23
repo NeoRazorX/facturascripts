@@ -89,71 +89,76 @@
         {% include includeView['path'] %}
     {% endfor %}
     {% block navbar %}
-        <nav class="navbar navbar-expand navbar-dark bg-primary sticky-top d-print-none">
+        <nav class="navbar navbar-expand-lg navbar-dark bg-primary sticky-top d-print-none">
             <div class="container-fluid">
             {% block navbarContent %}
+                <button class="navbar-toggler me-2" type="button" data-bs-toggle="collapse" data-bs-target="#navbarMainMenu"
+                        aria-controls="navbarMainMenu" aria-expanded="false" aria-label="{{ trans('menu') }}">
+                    <span class="navbar-toggler-icon"></span>
+                </button>
                 <a class="navbar-brand d-none d-sm-inline" href="{{ asset(fsc.user.homepage) }}" title="{{ trans('homepage') }}">
                     <img src="{{ asset('Dinamic/Assets/Images/logo-white.png') }}" width="30" height="30"
                          class="d-inline-block align-top" alt="FacturaScripts"/>
                     <span class="d-none d-xl-inline-block">{{ fsc.empresa.nombrecorto | raw }}</span>
                 </a>
-                <div class="navbar-collapse collapse">
+                {# en móvil y tablet el menú se despliega debajo de los iconos #}
+                <div class="navbar-collapse collapse order-1 order-lg-0" id="navbarMainMenu">
                     <ul class="navbar-nav pt-1">
                         {% import 'Macro/Menu.html.twig' as macros %}
                         {% for menuItem in menuManager.getMenu() %}
                             {{ macros.showMenu(menuItem) }}
                         {% endfor %}
                     </ul>
-                    <ul class="navbar-nav flex-row ms-auto">
-                        {% block navbarMenuIcon %}
-                            {% for includeView in getIncludeViews('MenuTemplate', 'MenuIconBefore') %}
-                                {% include includeView['path'] %}
-                            {% endfor %}
-                            <li class="nav-item" title="{{ trans('search') }}">
-                                <a class="nav-link{{ template == 'MegaSearch.html.twig' ? ' active' : '' }}" href="MegaSearch" id="menuIconSearch">
-                                    <i class="fa-solid fa-search" aria-hidden="true"></i>
-                                </a>
-                            </li>
-                            <li class="nav-item"
-                                title="{{ trans('dashboard') }}">
-                                <a class="nav-link{{ template == 'Dashboard.html.twig' ? ' active' : '' }}" href="Dashboard" id="menuIconDashboard">
-                                    <i class="fa-solid fa-chalkboard-teacher" aria-hidden="true"></i>
-                                </a>
-                            </li>
-                            <li class="nav-item" title="{{ trans('help') }}">
-                                <a class="nav-link" id="menuIconHelp" rel="nofollow" target="_blank"
-                                   href="https://facturascripts.com/ayuda?controller={{ controllerName }}">
-                                    <i class="fa-solid fa-question-circle" aria-hidden="true"></i>
-                                </a>
-                            </li>
-                            <li class="nav-item dropdown">
-                                <a class="nav-link dropdown-toggle mr-md-2" href="#" data-bs-toggle="dropdown"
-                                   aria-haspopup="true" aria-expanded="false" id="menuIconUser" title="{{ trans('user') }}">
-                                    <i class="fa-solid fa-user-circle fa-fw me-1" aria-hidden="true"></i>
-                                </a>
-                                <div class="dropdown-menu dropdown-menu-end" aria-labelledby="user-list">
-                                    <a class="dropdown-item" href="{{ fsc.user.url() }}">
-                                        <i class="fa-solid fa-user-circle fa-fw me-1" aria-hidden="true"></i> {{ fsc.user.nick }}
-                                    </a>
-                                    <a class="dropdown-item send-email" href="SendMail">
-                                        <i class="fa-solid fa-envelope fa-fw me-1" aria-hidden="true"></i>
-                                        {{ trans('send-mail') }}
-                                    </a>
-                                    {% for includeView in getIncludeViews('MenuTemplate', 'MenuIconUser') %}
-                                        {% include includeView['path'] %}
-                                    {% endfor %}
-                                    <div class="dropdown-divider"></div>
-                                    <a class="dropdown-item" href="{{ asset('login') }}?action=logout&multireqtoken={{ formToken(false) }}">
-                                        <i class="fa-solid fa-door-open fa-fw me-1" aria-hidden="true"></i> {{ trans('logout') }}
-                                    </a>
-                                </div>
-                            </li>
-                            {% for includeView in getIncludeViews('MenuTemplate', 'MenuIconAfter') %}
-                                {% include includeView['path'] %}
-                            {% endfor %}
-                        {% endblock %}
-                    </ul>
                 </div>
+                <ul class="navbar-nav navbar-icons flex-row ms-auto">
+                    {% block navbarMenuIcon %}
+                        {% for includeView in getIncludeViews('MenuTemplate', 'MenuIconBefore') %}
+                            {% include includeView['path'] %}
+                        {% endfor %}
+                        <li class="nav-item" title="{{ trans('search') }}">
+                            <a class="nav-link{{ template == 'MegaSearch.html.twig' ? ' active' : '' }}" href="MegaSearch" id="menuIconSearch">
+                                <i class="fa-solid fa-search" aria-hidden="true"></i>
+                            </a>
+                        </li>
+                        <li class="nav-item"
+                            title="{{ trans('dashboard') }}">
+                            <a class="nav-link{{ template == 'Dashboard.html.twig' ? ' active' : '' }}" href="Dashboard" id="menuIconDashboard">
+                                <i class="fa-solid fa-chalkboard-teacher" aria-hidden="true"></i>
+                            </a>
+                        </li>
+                        <li class="nav-item" title="{{ trans('help') }}">
+                            <a class="nav-link" id="menuIconHelp" rel="nofollow" target="_blank"
+                               href="https://facturascripts.com/ayuda?controller={{ controllerName }}">
+                                <i class="fa-solid fa-question-circle" aria-hidden="true"></i>
+                            </a>
+                        </li>
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle mr-md-2" href="#" data-bs-toggle="dropdown"
+                               aria-haspopup="true" aria-expanded="false" id="menuIconUser" title="{{ trans('user') }}">
+                                <i class="fa-solid fa-user-circle fa-fw me-1" aria-hidden="true"></i>
+                            </a>
+                            <div class="dropdown-menu dropdown-menu-end" aria-labelledby="user-list">
+                                <a class="dropdown-item" href="{{ fsc.user.url() }}">
+                                    <i class="fa-solid fa-user-circle fa-fw me-1" aria-hidden="true"></i> {{ fsc.user.nick }}
+                                </a>
+                                <a class="dropdown-item send-email" href="SendMail">
+                                    <i class="fa-solid fa-envelope fa-fw me-1" aria-hidden="true"></i>
+                                    {{ trans('send-mail') }}
+                                </a>
+                                {% for includeView in getIncludeViews('MenuTemplate', 'MenuIconUser') %}
+                                    {% include includeView['path'] %}
+                                {% endfor %}
+                                <div class="dropdown-divider"></div>
+                                <a class="dropdown-item" href="{{ asset('login') }}?action=logout&multireqtoken={{ formToken(false) }}">
+                                    <i class="fa-solid fa-door-open fa-fw me-1" aria-hidden="true"></i> {{ trans('logout') }}
+                                </a>
+                            </div>
+                        </li>
+                        {% for includeView in getIncludeViews('MenuTemplate', 'MenuIconAfter') %}
+                            {% include includeView['path'] %}
+                        {% endfor %}
+                    {% endblock %}
+                </ul>
             {% endblock %}
             </div>
         </nav>
