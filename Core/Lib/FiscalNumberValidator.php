@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Core\Lib;
 
+use FacturaScripts\Core\Tools;
 use FacturaScripts\Dinamic\Model\IdentificadorFiscal;
 
 /**
@@ -26,6 +27,7 @@ use FacturaScripts\Dinamic\Model\IdentificadorFiscal;
  *
  * @author Cristo M. Estévez Hernández  <cristom.estevez@gmail.com>
  * @author Carlos García Gómez          <carlos@facturascripts.com>
+ * @author Esteban Sánchez Martínez <esteban@factura.city>
  */
 class FiscalNumberValidator
 {
@@ -38,6 +40,33 @@ class FiscalNumberValidator
     {
         $pattern = "/^[A-Z]{3,4}([0-9]{2})(1[0-2]|0[1-9])([0-3][0-9])([A-Z0-9]{3})$/";
         return !empty($number) && 1 === preg_match($pattern, $number);
+    }
+
+    /**
+     * Comprueba el NIT de Colombia: de 6 a 10 dígitos más el dígito de verificación, que es obligatorio.
+     * Admite puntos, espacios y guion: 900123456-8, 900.123.456-8 o 9001234568.
+     *
+     * @param ?string $number
+     *
+     * @return bool
+     */
+    public static function isValidColombiaNIT(?string $number): bool
+    {
+        $nit = static::normalize($number);
+        if (1 !== preg_match('/^[1-9][0-9]{6,10}$/', $nit)) {
+            return false;
+        }
+
+        // cada dígito se multiplica por su peso, empezando por la derecha
+        $weights = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43];
+        $sum = 0;
+        foreach (str_split(strrev(substr($nit, 0, -1))) as $key => $digit) {
+            $sum += intval($digit) * $weights[$key];
+        }
+
+        $rest = $sum % 11;
+        $dv = $rest > 1 ? 11 - $rest : $rest;
+        return $dv === intval(substr($nit, -1));
     }
 
     /**
@@ -209,6 +238,11 @@ class FiscalNumberValidator
                 return static::isValidSpainDNI($upperNumber)
                     || static::isValidSpainCIF($upperNumber);
 
+            case 'nit':
+                // otros países también usan el NIT, con otras reglas: solo comprobamos el de Colombia
+                return Tools::settings('default', 'codpais') !== 'COL'
+                    || static::isValidColombiaNIT($upperNumber);
+
             case 'rfc':
                 return static::isValidRFC($upperNumber);
 
@@ -223,7 +257,6 @@ class FiscalNumberValidator
 
         return true;
     }
-
 
     private static function sumDigits(int $num): int
     {
