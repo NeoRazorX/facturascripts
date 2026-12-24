@@ -409,7 +409,7 @@ abstract class PDFCore extends ExportBase
                 $tableCols[$col->widget->fieldname] = $col->widget->fieldname;
                 $tableColsTitle[$col->widget->fieldname] = $this->i18n->trans($col->title);
                 $tableOptions['cols'][$col->widget->fieldname] = [
-                    'justification' => $col->display,
+                    'justification' => $this->getColumnAlignment($col->display),
                     'widget' => $col->widget,
                 ];
             }
