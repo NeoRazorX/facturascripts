@@ -300,6 +300,16 @@ class Contacto extends ModelClass
         return 'idcontacto';
     }
 
+        /**
+     * Devuelve la descripción del contacto o, si está vacía, su nombre y apellidos.
+     *
+     * @return string
+     */
+    public function primaryDescription(): string
+    {
+        return empty($this->descripcion) ? trim($this->fullName()) : $this->descripcion;
+    }
+
     public function primaryDescriptionColumn(): string
     {
         return 'descripcion';
