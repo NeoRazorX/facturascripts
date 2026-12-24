@@ -85,7 +85,7 @@ trait CommonSalesPurchases
                 return '';
 
             case 1:
-                return '<div class="col-sm-auto">'
+                return '<div class="col-auto">'
                     . '<div class="mb-2">'
                     . '<a href="' . $children[0]->url() . '" class="btn w-100 btn-outline-secondary" title="'
                     . Tools::trans('documents-generated') . '">'
@@ -96,7 +96,7 @@ trait CommonSalesPurchases
         }
 
         // more than one
-        return '<div class="col-sm-auto">'
+        return '<div class="col-auto">'
             . '<div class="mb-2">'
             . '<button class="btn w-100 btn-outline-secondary" type="button" title="' . Tools::trans('documents-generated')
             . '" data-bs-toggle="modal" data-bs-target="#childrenModal"><i class="fa-solid fa-forward fa-fw" aria-hidden="true"></i> '
@@ -134,7 +134,7 @@ trait CommonSalesPurchases
             'name="codalmacen" onchange="return ' . $jsFunc . '(\'recalculate\', \'0\');" required' :
             'disabled';
 
-        return empty($model->subjectColumnValue()) || $warehouses <= 1 ? '' : '<div class="col-sm-6 col-md-4 col-lg">'
+        return empty($model->subjectColumnValue()) || $warehouses <= 1 ? '' : '<div class="col-6 col-md-4 col-lg">'
             . '<div class="mb-2">'
             . '<a href="' . Almacenes::get($model->codalmacen)->url() . '">' . Tools::trans('company-warehouse') . '</a>'
             . '<select ' . $attributes . ' class="form-select">' . implode('', $options) . '</select>'
@@ -171,7 +171,7 @@ trait CommonSalesPurchases
         }
 
         $attributes = $model->editable ? 'name="codpago" required' : 'disabled';
-        return empty($model->subjectColumnValue()) ? '' : '<div class="col-sm-6 col-md-4 col-lg">'
+        return empty($model->subjectColumnValue()) ? '' : '<div class="col-6 col-md-4 col-lg">'
             . '<div id="payment-methods" class="mb-2">'
             . '<a href="' . FormasPago::get($model->codpago)->url() . '">' . Tools::trans('payment-method') . '</a>'
             . '<select ' . $attributes . ' class="form-select">' . implode('', $options) . '</select>'
@@ -207,7 +207,7 @@ trait CommonSalesPurchases
         $attributes = $model->editable ?
             'name="codserie" onchange="return ' . $jsFunc . '(\'recalculate\', \'0\');" required' :
             'disabled';
-        return empty($model->subjectColumnValue()) ? '' : '<div class="col-sm-6 col-md-4 col-lg">'
+        return empty($model->subjectColumnValue()) ? '' : '<div class="col-6 col-md-4 col-lg">'
             . '<div class="mb-2">'
             . '<a href="' . Series::get($model->codserie)->url() . '">' . Tools::trans('serie') . '</a>'
             . '<select ' . $attributes . ' class="form-select">' . implode('', $options) . '</select>'
@@ -224,7 +224,7 @@ trait CommonSalesPurchases
         $nf0 = Tools::settings('default', 'decimals', 2);
         $nf1 = Tools::settings('default', 'decimal_separator', ',');
 
-        return empty($model->{$colName}) && $autoHide ? '' : '<div class="col-sm-6 col-md-4 col-lg"><div class="mb-2">' . Tools::trans($label)
+        return empty($model->{$colName}) && $autoHide ? '' : '<div class="col-6 col-md-4 col-lg"><div class="mb-2">' . Tools::trans($label)
             . '<input type="text" value="' . number_format($model->{$colName}, $nf0, $nf1, '')
             . '" class="form-control" disabled/></div></div>';
     }
@@ -268,7 +268,7 @@ trait CommonSalesPurchases
         $attributes = $model->editable ?
             'max="100" min="0" name="dtopor1" required step="any" onkeyup="return ' . $jsName . '(\'recalculate\', \'0\', event);"' :
             'disabled';
-        return '<div class="col-sm"><div class="mb-2">' . Tools::trans('global-dto')
+        return '<div class="col-6 col-sm"><div class="mb-2">' . Tools::trans('global-dto')
             . '<div class="input-group">'
             . '<span class="input-group-text"><i class="fa-solid fa-percentage"></i></span>'
             . '<input type="number" ' . $attributes . ' value="' . floatval($model->dtopor1) . '" class="form-control"/>'
@@ -284,7 +284,7 @@ trait CommonSalesPurchases
         $attributes = $model->editable ?
             'max="100" min="0" name="dtopor2" required step="any" onkeyup="return ' . $jsName . '(\'recalculate\', \'0\', event);"' :
             'disabled';
-        return '<div class="col-sm-2 col-md"><div class="mb-2">' . Tools::trans('global-dto-2')
+        return '<div class="col-6 col-sm-2 col-md"><div class="mb-2">' . Tools::trans('global-dto-2')
             . '<div class="input-group">'
             . ''
             . '<span class="input-group-text"><i class="fa-solid fa-percentage"></i></span>'
@@ -295,7 +295,7 @@ trait CommonSalesPurchases
 
     private static function email(BusinessDocument $model): string
     {
-        return empty($model->femail) ? '' : '<div class="col-sm-auto">'
+        return empty($model->femail) ? '' : '<div class="col-auto">'
             . '<div class="mb-2">'
             . '<button class="btn btn-outline-info" type="button" title="' . Tools::trans('email-sent')
             . '" data-bs-toggle="modal" data-bs-target="#headerModal"><i class="fa-solid fa-envelope fa-fw" aria-hidden="true"></i> '
@@ -304,7 +304,7 @@ trait CommonSalesPurchases
 
     protected static function fastLineInput(BusinessDocument $model, string $jsName): string
     {
-        return $model->editable ? '<div class="col-8 col-md">'
+        return $model->editable ? '<div class="col-6 col-md">'
             . '<div class="input-group mb-2">'
             . '<span class="input-group-text"><i class="fa-solid fa-barcode"></i></span>'
             . '<input type="text" name="fastli" class="form-control" placeholder="' . Tools::trans('barcode')
@@ -315,7 +315,7 @@ trait CommonSalesPurchases
     protected static function fecha(BusinessDocument $model, bool $enabled = true): string
     {
         $attributes = $model->editable && $enabled ? 'name="fecha" required' : 'disabled';
-        return empty($model->subjectColumnValue()) ? '' : '<div class="col-sm-6 col-md-4 col-lg">'
+        return empty($model->subjectColumnValue()) ? '' : '<div class="col-6 col-md-4 col-lg">'
             . '<div id="document-date" class="mb-2">' . Tools::trans('date')
             . '<input type="date" ' . $attributes . ' value="' . date('Y-m-d', strtotime($model->fecha)) . '" class="form-control"/>'
             . '</div>'
@@ -397,7 +397,7 @@ trait CommonSalesPurchases
 
         // si el documento no es editable y ya tiene documentos hijos, no se puede cambiar el estado
         if (false === $model->editable && count($model->childrenDocuments()) > 0) {
-            return '<div class="col-sm-auto">'
+            return '<div class="col-auto">'
                 . '<div class="mb-2">'
                 . '<button type="button" class="' . $btnClass . '">'
                 . '<i class="' . static::idestadoIcon($status) . ' fa-fw"></i> ' . $status->nombre
@@ -448,7 +448,7 @@ trait CommonSalesPurchases
                 . '</a>';
         }
 
-        return '<div class="col-sm-auto">'
+        return '<div class="col-auto">'
             . '<div class="mb-2 statusButton">'
             . '<div class="dropdown">'
             . '<button class="' . $btnClass . ' dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
@@ -558,14 +558,14 @@ trait CommonSalesPurchases
         $nf0 = Tools::settings('default', 'decimals', 2);
         $nf1 = Tools::settings('default', 'decimal_separator', ',');
 
-        return empty($model->dtopor1) && empty($model->dtopor2) ? '' : '<div class="col-sm-6 col-md-4 col-lg"><div class="mb-2">' . Tools::trans('subtotal')
+        return empty($model->dtopor1) && empty($model->dtopor2) ? '' : '<div class="col-6 col-md-4 col-lg"><div class="mb-2">' . Tools::trans('subtotal')
             . '<input type="text" value="' . number_format($model->netosindto, $nf0, $nf1, '')
             . '" class="form-control" disabled/></div></div>';
     }
 
     protected static function newLineBtn(BusinessDocument $model, string $jsName): string
     {
-        return $model->editable ? '<div class="col-3 col-md-auto">'
+        return $model->editable ? '<div class="col-4 col-md-auto">'
             . '<a href="#" class="btn btn-success w-100 btn-spin-action mb-2" onclick="return ' . $jsName . '(\'new-line\', \'0\');">'
             . '<i class="fa-solid fa-plus fa-fw"></i> ' . Tools::trans('line') . '</a></div>' : '';
     }
@@ -612,7 +612,7 @@ trait CommonSalesPurchases
         }
 
         if ($model->paid()) {
-            return '<div class="col-sm-auto">'
+            return '<div class="col-auto">'
                 . '<div class="mb-2">'
                 . '<button class="btn btn-outline-success dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">'
                 . '<i class="fa-solid fa-square-check fa-fw"></i> ' . Tools::trans('paid') . '</button>'
@@ -630,7 +630,7 @@ trait CommonSalesPurchases
         $btnLabel = $overdue ? Tools::trans('overdue') : Tools::trans('unpaid');
         $btnTitle = $overdue ? ' title="' . Tools::trans('unpaid') . '"' : '';
 
-        $html = '<div class="col-sm-auto">'
+        $html = '<div class="col-auto">'
             . '<div class="mb-2">'
             . '<button class="btn btn-spin-action ' . $btnClass . ' dropdown-toggle" type="button"'
             . $btnTitle . ' data-bs-toggle="dropdown" aria-expanded="false">'
@@ -695,7 +695,7 @@ trait CommonSalesPurchases
                 return '';
 
             case 1:
-                return '<div class="col-sm-auto">'
+                return '<div class="col-auto">'
                     . '<div class="mb-2">'
                     . '<a href="' . $parents[0]->url() . '" class="btn w-100 btn-outline-secondary" title="'
                     . Tools::trans('previous-documents') . '">'
@@ -706,7 +706,7 @@ trait CommonSalesPurchases
         }
 
         // more than one
-        return '<div class="col-sm-auto">'
+        return '<div class="col-auto">'
             . '<div class="mb-2">'
             . '<button class="btn w-100 btn-outline-secondary" type="button" title="' . Tools::trans('previous-documents')
             . '" data-bs-toggle="modal" data-bs-target="#parentsModal"><i class="fa-solid fa-backward fa-fw" aria-hidden="true"></i> '
@@ -718,7 +718,7 @@ trait CommonSalesPurchases
 
     protected static function productBtn(BusinessDocument $model): string
     {
-        return $model->editable ? '<div class="col-9 col-md col-lg-2">'
+        return $model->editable ? '<div class="col-8 col-md col-lg-2">'
             . '<div class="input-group mb-2">'
             . '<input type="text" id="findProductInput" class="form-control" placeholder="' . Tools::trans('reference') . '"/>'
             . '<button class="btn btn-info" type="button" onclick="$(\'#findProductModal\').modal(\'show\');'
@@ -737,7 +737,7 @@ trait CommonSalesPurchases
 
     protected static function sortableBtn(BusinessDocument $model): string
     {
-        return $model->editable ? '<div class="col-4 col-md-auto">'
+        return $model->editable ? '<div class="col-6 col-md-auto">'
             . '<button type="button" class="btn w-100 btn-light mb-2" id="sortableBtn">'
             . '<i class="fa-solid fa-arrows-alt-v fa-fw"></i> ' . Tools::trans('move-lines')
             . '</button>'
@@ -780,7 +780,7 @@ trait CommonSalesPurchases
         $nf0 = Tools::settings('default', 'decimals', 2);
         $nf1 = Tools::settings('default', 'decimal_separator', ',');
 
-        return empty($model->total) ? '' : '<div class="col-sm-6 col-md-4 col-lg"><div class="mb-2">' . Tools::trans('total')
+        return empty($model->total) ? '' : '<div class="col-6 col-md-4 col-lg"><div class="mb-2">' . Tools::trans('total')
             . '<div class="input-group">'
             . '<input type="text" value="' . number_format($model->total, $nf0, $nf1, '')
             . '" class="form-control" disabled/>'

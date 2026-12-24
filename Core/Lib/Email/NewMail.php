@@ -43,6 +43,9 @@ class NewMail
 {
     const ATTACHMENTS_TMP_PATH = 'MyFiles/Tmp/Email/';
 
+    /** Plantilla del core, la única con la que los bloques aplican sus estilos por defecto */
+    const DEFAULT_TEMPLATE = 'NewTemplate.html.twig';
+
     /** @var Empresa */
     public $empresa;
 
@@ -92,7 +95,7 @@ class NewMail
     private static $mailer = ['mail' => 'Mail', 'sendmail' => 'SendMail', 'smtp' => 'SMTP'];
 
     /** @var string */
-    protected static $template = 'NewTemplate.html.twig';
+    protected static $template = self::DEFAULT_TEMPLATE;
 
     public function __construct()
     {

@@ -140,6 +140,40 @@ final class ToolsTest extends TestCase
         $this->assertEquals($expected2, Tools::folder(Tools::folder('Plugins', 'CRM'), 'Config'));
     }
 
+    public function testFolderSizeIgnoresSymlinks(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Los enlaces simbólicos requieren permisos especiales en Windows.');
+        }
+
+        $folder = Tools::folder('MyFiles', 'TestFolderSize');
+        $this->assertTrue(Tools::folderCheckOrCreate($folder . '/a'));
+        $this->assertTrue(Tools::folderCheckOrCreate($folder . '/b'));
+
+        try {
+            file_put_contents($folder . '/a/file.txt', str_repeat('x', 1000));
+            file_put_contents($folder . '/b/file.txt', str_repeat('x', 500));
+            $this->assertEquals(1500, Tools::folderSize($folder));
+
+            // enlaces a una carpeta, a un archivo, roto y circular
+            symlink($folder . '/a', $folder . '/b/folder');
+            symlink($folder . '/a/file.txt', $folder . '/b/link.txt');
+            symlink($folder . '/missing', $folder . '/b/broken');
+            symlink($folder . '/b', $folder . '/b/loop');
+            $this->assertEquals(1500, Tools::folderSize($folder));
+
+            // la carpeta solicitada sí puede ser un enlace
+            $this->assertEquals(1000, Tools::folderSize($folder . '/b/folder'));
+        } finally {
+            foreach (['folder', 'link.txt', 'broken', 'loop'] as $name) {
+                if (is_link($folder . '/b/' . $name)) {
+                    unlink($folder . '/b/' . $name);
+                }
+            }
+            Tools::folderDelete($folder);
+        }
+    }
+
     public function testHtmlFunctions(): void
     {
         // escapamos y des-escapamos el html

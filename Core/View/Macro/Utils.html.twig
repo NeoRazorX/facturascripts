@@ -18,6 +18,25 @@
  */
 #}
 
+{# Muestra los enlaces al asistente, al soporte y a las sugerencias, indicando el origen de la visita #}
+{% macro helpLinks(source, cssClass) %}
+    {% set links = [
+        {'icon': 'fa-robot text-primary', 'label': 'ask-assistant', 'page': 'chatbot'},
+        {'icon': 'fa-life-ring text-danger', 'label': 'contact-support', 'page': 'contacto'},
+        {'icon': 'fa-lightbulb text-warning', 'label': 'send-suggestion', 'page': 'roadmap'}
+    ] %}
+    {% for link in links %}
+        <a href="https://facturascripts.com/{{ link.page }}?utm_source={{ source }}" target="_blank" rel="nofollow noopener"
+           class="{{ cssClass }} d-flex align-items-center">
+            <i class="fa-solid {{ link.icon }} fa-fw flex-shrink-0 me-2" aria-hidden="true"></i>
+            <span>
+                {{ trans(link.label) }}
+                <small class="d-block text-muted">{{ trans(link.label ~ '-p') }}</small>
+            </span>
+        </a>
+    {% endfor %}
+{% endmacro %}
+
 {# Muestra todos los mensajes con alguno de los niveles dados #}
 {% macro message(log, levels, style) %}
     {% set messages = log.read('master', levels) | merge(log.read('database', levels)) %}

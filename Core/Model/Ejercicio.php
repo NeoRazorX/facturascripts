@@ -25,6 +25,7 @@ use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Core\WorkQueue;
 use FacturaScripts\Dinamic\Model\Empresa as DinEmpresa;
 
 /**
@@ -35,6 +36,9 @@ use FacturaScripts\Dinamic\Model\Empresa as DinEmpresa;
 class Ejercicio extends ModelClass
 {
     use ModelTrait;
+
+    /** Evento que se lanza cuando loadFromDate() crea un ejercicio, no al crearlo el usuario a mano. */
+    const AUTO_CREATED_EVENT = 'Model.Ejercicio.AutoCreated';
 
     const EXERCISE_STATUS_CLOSED = 'CERRADO';
 
@@ -280,7 +284,14 @@ class Ejercicio extends ModelClass
             }
         }
 
-        return $this->save();
+        if (false === $this->save()) {
+            return false;
+        }
+
+        // avisamos de que se ha creado automáticamente, para que se copie el plan contable
+        WorkQueue::send(self::AUTO_CREATED_EVENT, (string)$this->codejercicio, ['idempresa' => $this->idempresa]);
+
+        return true;
     }
 
     protected function saveInsert(): bool

@@ -21,6 +21,33 @@
     display: none;
 }
 
+.navbar .navbar-icons .nav-link {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+}
+
+/* main menu on small screens: collapsed list with inline submenus */
+@media (max-width: 991.98px) {
+    #navbarMainMenu {
+        max-height: calc(100vh - 4rem);
+        overflow-y: auto;
+    }
+
+    #navbarMainMenu .dropdown-menu {
+        position: static !important;
+    }
+
+    #navbarMainMenu .dropdown-submenu > .dropdown-menu {
+        display: block;
+        margin: 0 0 0 1.5rem;
+        border: 0;
+    }
+
+    #navbarMainMenu .dropdown-submenu > a::after {
+        display: none;
+    }
+}
+
 .nav-pills-sm.nav > li > a,
 .nav-pills-sm a {
     padding-top: 3px;

@@ -67,6 +67,43 @@ final class PDFExportTest extends TestCase
         $this->assertTrue($invoice->getSubject()->delete());
     }
 
+    public function testPngWithAlphaDoesNotShowDeprecations(): void
+    {
+        // la librería PDF usa imagedestroy(), obsoleta desde PHP 8.5, con los PNG con transparencia
+        $filePath = Tools::folder('MyFiles', 'Cache', 'test-alpha.png');
+        $image = imagecreatetruecolor(10, 10);
+        imagesavealpha($image, true);
+        imagefill($image, 0, 0, imagecolorallocatealpha($image, 255, 0, 0, 60));
+        $this->assertTrue(imagepng($image, $filePath));
+
+        $document = new class extends PDFExport {
+            public function addTestImage(string $filePath): void
+            {
+                $this->newPage();
+                $this->addImageFromFile($filePath, 10, 10, 20, 20);
+            }
+        };
+
+        $level = error_reporting();
+        $deprecations = [];
+        set_error_handler(function (int $errno, string $message) use (&$deprecations): bool {
+            if (error_reporting() & $errno) {
+                $deprecations[] = $message;
+            }
+            return true;
+        }, E_DEPRECATED);
+
+        try {
+            $document->addTestImage($filePath);
+        } finally {
+            restore_error_handler();
+            unlink($filePath);
+        }
+
+        $this->assertSame([], $deprecations);
+        $this->assertSame($level, error_reporting());
+    }
+
     public function testSupplierInvoiceWithoutLineOptions(): void
     {
         // las líneas de compra no tienen mostrar_precio, mostrar_cantidad ni salto_pagina

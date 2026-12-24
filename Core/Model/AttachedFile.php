@@ -109,23 +109,16 @@ class AttachedFile extends ModelClass
 
     /**
      * Devuelve el espacio ocupado en bytes. En sistemas de 32 bits es float a partir de 2 GB,
-     * igual que Tools::folderSize().
+     * igual que Tools::folderSize(). Solo se guarda en caché el total sin exclusiones.
      */
     public static function getStorageUsed(array $exclude = []): int|float
     {
-        return Cache::remember(self::STORAGE_USED_KEY, function () use ($exclude) {
-            $size = 0;
-            $sql = 'SELECT SUM(size) as size FROM ' . static::tableName();
-            if ($exclude) {
-                $sql .= ' WHERE idfile NOT IN (' . implode(',', $exclude) . ')';
-            }
-            foreach (static::db()->select($sql) as $row) {
-                $size = (int)$row['size'];
-                break;
-            }
+        if ($exclude) {
+            return max(self::getDatabaseSize($exclude), Tools::folderSize(Tools::folder('MyFiles')));
+        }
 
-            $folderSize = Tools::folderSize(Tools::folder('MyFiles'));
-            return max($size, $folderSize);
+        return Cache::remember(self::STORAGE_USED_KEY, function () {
+            return max(self::getDatabaseSize(), Tools::folderSize(Tools::folder('MyFiles')));
         });
     }
 
@@ -327,13 +320,17 @@ class AttachedFile extends ModelClass
         }
 
         $currentPath = FS_FOLDER . '/MyFiles/' . $this->path;
-        if (
-            $this->getStorageLimit() > 0 &&
-            filesize($currentPath) + static::getStorageUsed([$this->idfile]) > $this->getStorageLimit()
-        ) {
-            Tools::log()->critical('storage-limit-reached');
-            unlink($currentPath);
-            return false;
+        if ($this->getStorageLimit() > 0) {
+            // el archivo nuevo ya está en MyFiles, así que solo hay que sumarlo al tamaño de la base de datos
+            $used = max(
+                self::getDatabaseSize([$this->idfile]) + filesize($currentPath),
+                Tools::folderSize(Tools::folder('MyFiles'))
+            );
+            if ($used > $this->getStorageLimit()) {
+                Tools::log()->critical('storage-limit-reached');
+                unlink($currentPath);
+                return false;
+            }
         }
 
         // nombre con el que se guarda en disco: {idfile}_{slug}.{ext}
@@ -438,6 +435,23 @@ class AttachedFile extends ModelClass
         }
 
         return true;
+    }
+
+    /**
+     * Devuelve la suma en bytes de los tamaños registrados en la base de datos.
+     */
+    private static function getDatabaseSize(array $exclude = []): int|float
+    {
+        $sql = 'SELECT SUM(size) as size FROM ' . static::tableName();
+        if ($exclude) {
+            $sql .= ' WHERE idfile NOT IN (' . implode(',', $exclude) . ')';
+        }
+
+        foreach (static::db()->select($sql) as $row) {
+            return (int)$row['size'];
+        }
+
+        return 0;
     }
 
     private function isInsideMyFiles(string $filePath): bool

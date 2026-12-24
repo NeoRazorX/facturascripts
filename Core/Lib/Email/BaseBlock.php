@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2019-2023 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2019-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -27,6 +27,9 @@ namespace FacturaScripts\Core\Lib\Email;
  */
 abstract class BaseBlock
 {
+    /** Tipografía de los emails: solo fuentes que tienen todos los clientes de correo */
+    const FONT = 'font-family:Arial,Helvetica,sans-serif;';
+
     /** @var string */
     protected $css;
 
@@ -53,5 +56,25 @@ abstract class BaseBlock
     public function setVerificode(string $code): void
     {
         $this->verificode = $code;
+    }
+
+    /**
+     * Devuelve el atributo style del bloque, con los estilos por defecto y los indicados al crearlo.
+     */
+    protected function styleAttribute(string $default = ''): string
+    {
+        $style = ($this->useDefaultStyle() ? $default : '') . $this->style;
+
+        return '' === $style ? '' : ' style="' . $style . '"';
+    }
+
+    /**
+     * Los estilos por defecto van en línea porque algunos clientes de correo ignoran la etiqueta style.
+     * No se aplican si el bloque tiene sus propias clases css, ni con las plantillas de los plugins,
+     * que ya definen el aspecto de los bloques.
+     */
+    protected function useDefaultStyle(): bool
+    {
+        return empty($this->css) && NewMail::getTemplate() === NewMail::DEFAULT_TEMPLATE;
     }
 }

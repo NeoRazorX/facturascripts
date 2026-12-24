@@ -141,6 +141,7 @@ final class CopyModelTest extends TestCase
         $this->assertTrue($admin->load('admin'));
         $employee = $this->getRandomUser();
         $this->assertTrue($employee->save());
+        $this->removeUserRoles($employee);
         $pageCreated = $this->ensurePage('EditProducto');
 
         try {

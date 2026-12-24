@@ -23,12 +23,14 @@ use FacturaScripts\Core\Base\DataBase;
 use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Http;
 use FacturaScripts\Core\Internal\RateLimiter;
+use FacturaScripts\Core\Kernel;
 use FacturaScripts\Core\Model\ApiKey;
 use FacturaScripts\Core\Model\LogMessage;
 use FacturaScripts\Core\Response;
 use FacturaScripts\Core\Template\ApiController;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Core\WorkQueue;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use PHPUnit\Framework\TestCase;
 
@@ -401,6 +403,10 @@ final class ApiSmokeTest extends TestCase
         if (is_resource($process)) {
             proc_close($process);
         }
+
+        // si el servidor estaba procesando la cola de trabajos, al matarlo no ha liberado el bloqueo
+        // y el resto de tests no podría ejecutarla
+        Kernel::unlock(WorkQueue::LOCK_NAME);
     }
 
     protected function tearDown(): void

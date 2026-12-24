@@ -63,11 +63,9 @@ final class WidgetLibraryTest extends TestCase
         foreach (['', 'abc', '7', null] as $value) {
             $widget = $this->getWidget();
             $property = new ReflectionProperty(WidgetLibrary::class, 'value');
-            $property->setAccessible(true);
             $property->setValue($widget, $value);
 
             $method = new ReflectionMethod(WidgetLibrary::class, 'renderModal');
-            $method->setAccessible(true);
             $html = $method->invoke($widget, 'fa-solid fa-file', 'test');
             $this->assertStringContainsString('class="modal fade"', $html);
         }

@@ -117,10 +117,10 @@ class Dashboard extends Controller
 
         $this->title = Tools::trans('dashboard-for', ['%company%' => $this->empresa->nombrecorto]);
 
-        $this->loadExtensions();
-
         // comprobamos si la instalación está registrada (solo para administradores)
         $this->registered = $user->admin === false || Telemetry::init()->ready();
+
+        $this->loadExtensions();
 
         // comprobamos si hay actualizaciones disponibles (solo para administradores)
         $this->updated = $user->admin === false || Forja::canUpdateCore() === false;
@@ -235,13 +235,32 @@ class Dashboard extends Controller
             }
         }
 
-        if ($this->user->admin && $this->showBackupWarning()) {
+        // el plugin Informes solo lo puede instalar un administrador, si se permite añadir plugins
+        $hasReports = Plugins::isEnabled('Informes');
+        if ($this->user->admin && ($hasReports || false === (bool)Tools::config('disable_add_plugins', false))) {
             $this->firstSteps[] = [
-                'complete' => false,
-                'icon' => 'fa-solid fa-floppy-disk',
-                'label' => 'dashboard-backup',
-                'url' => 'https://facturascripts.com/plugins/backup',
+                'complete' => $hasReports,
+                'icon' => 'fa-solid fa-chart-line',
+                'label' => 'reports',
+                'url' => 'https://facturascripts.com/plugins/informes',
             ];
+            if ($hasReports) {
+                ++$this->firstStepsCompleted;
+            }
+        }
+
+        // al registrar la instalación se consigue un mes de patrocinio
+        if ($this->user->admin) {
+            $this->firstSteps[] = [
+                'complete' => $this->registered,
+                'description' => 'register-install-sponsor',
+                'icon' => 'fa-solid fa-gift',
+                'label' => 'register-install-ad',
+                'url' => 'Updater',
+            ];
+            if ($this->registered) {
+                ++$this->firstStepsCompleted;
+            }
         }
 
         $this->isOnboarding = $invoiceCount === 0 && $this->user->can('EditFacturaCliente', 'update');
@@ -282,7 +301,7 @@ class Dashboard extends Controller
                 ->setTimeout(5)
                 ->json() ?? [];
         });
-        $this->news = is_array($news) ? array_slice($news, 0, 5) : [];
+        $this->news = is_array($news) ? array_slice($news, 0, 3) : [];
     }
 
     /**

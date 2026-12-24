@@ -20,6 +20,7 @@
 namespace FacturaScripts\Core\Controller;
 
 use FacturaScripts\Core\Base\Controller;
+use FacturaScripts\Core\Cache;
 use FacturaScripts\Core\Kernel;
 use FacturaScripts\Core\Plugins;
 use FacturaScripts\Core\Tools;
@@ -78,10 +79,12 @@ class About extends Controller
         // Obtener la versión de OpenSSL
         $openssl_version = defined('OPENSSL_VERSION_TEXT') ? OPENSSL_VERSION_TEXT : 'No disponible';
 
-        // Espacio de almacenamiento para archivos adjuntos
+        // Espacio de almacenamiento. Descartamos el total de la caché para que cuadre con el detalle,
+        // que se calcula antes porque al obtener el total se vuelve a escribir en MyFiles/Cache
+        Cache::delete(AttachedFile::STORAGE_USED_KEY);
         $storage_limit = AttachedFile::getStorageLimit();
-        $storage_used = AttachedFile::getStorageUsed();
         $storage_details = $this->getStorageDetails();
+        $storage_used = AttachedFile::getStorageUsed();
 
         // Obtener el tamaño maxim de subida de archivo
         $max_filesize = UploadedFile::getMaxFilesize();
@@ -142,6 +145,11 @@ class About extends Controller
         foreach (Tools::folderScan('MyFiles') as $item) {
             // obtener la ruta completa
             $path = Tools::folder('MyFiles', $item);
+
+            // los enlaces simbólicos no se cuentan, igual que en Tools::folderSize()
+            if (is_link($path)) {
+                continue;
+            }
 
             // si no es una carpeta, agrupar por archivo
             if (!is_dir($path)) {

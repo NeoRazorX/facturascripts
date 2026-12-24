@@ -234,6 +234,7 @@ final class SalesCreateProductTest extends TestCase
         $user = $this->getRandomUser();
         $user->admin = $admin;
         $this->assertTrue($user->save(), 'user-cant-save');
+        $this->removeUserRoles($user);
         $this->users[] = $user;
         return $user;
     }

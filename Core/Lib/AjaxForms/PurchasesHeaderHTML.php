@@ -166,7 +166,9 @@ class PurchasesHeaderHTML
             '<button class="btn btn-outline-secondary" type="button" title="' . Tools::trans('non-editable-document')
             . '"><i class="fa-solid fa-lock"></i></button>';
 
-        $html = '<div class="col-sm-6 col-md-4 col-lg">'
+        // en documentos nuevos, en móvil, compartimos fila con el botón de detalle
+        $css = empty($model->id()) ? 'col-8 col-sm-6' : 'col-sm-6';
+        $html = '<div class="' . $css . ' col-md-4 col-lg">'
             . '<div class="mb-2">'
             . '<a href="' . $proveedor->url() . '">' . Tools::trans('supplier') . '</a>'
             . '<input type="hidden" name="codproveedor" value="' . $model->codproveedor . '" />'
@@ -191,7 +193,7 @@ class PurchasesHeaderHTML
             return '';
         }
 
-        $css = $new ? 'col-sm-auto' : 'col-sm';
+        $css = $new ? 'col-4 col-sm-auto' : 'col';
         return '<div class="' . $css . '">'
             . '<div class="mb-2">'
             . '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#headerModal">'
@@ -309,7 +311,7 @@ class PurchasesHeaderHTML
     private static function numproveedor(PurchaseDocument $model): string
     {
         $attributes = $model->editable ? 'name="numproveedor"' : 'disabled';
-        return empty($model->codproveedor) ? '' : '<div class="col-sm-6 col-md-4 col-lg">'
+        return empty($model->codproveedor) ? '' : '<div class="col-6 col-md-4 col-lg">'
             . '<div class="mb-2">' . Tools::trans('numsupplier')
             . '<input type="text" ' . $attributes . ' value="' . Tools::noHtml($model->numproveedor) . '" class="form-control" maxlength="50"'
             . ' placeholder="' . Tools::trans('optional') . '" />'

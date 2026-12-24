@@ -198,6 +198,7 @@ final class Kernel
         WorkQueue::addWorker('CuentaWorker', 'Model.Cuenta.Update');
         WorkQueue::addWorker('CuentaWorker', 'Model.Subcuenta.Delete');
         WorkQueue::addWorker('CuentaWorker', 'Model.Subcuenta.Update');
+        WorkQueue::addWorker('EjercicioWorker', 'Model.Ejercicio.AutoCreated');
         WorkQueue::addWorker('PartidaWorker', 'Model.Partida.Delete');
         WorkQueue::addWorker('PartidaWorker', 'Model.Partida.Save');
         WorkQueue::addWorker('PartidaWorker', 'Model.Subcuenta.Recalculate');

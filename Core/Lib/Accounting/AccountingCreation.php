@@ -135,6 +135,7 @@ class AccountingCreation
         }
 
         $newSubaccount->codcuenta = $subAccount->codcuenta;
+        $newSubaccount->codcuentaesp = $subAccount->codcuentaesp;
         $newSubaccount->codejercicio = $this->exercise->codejercicio;
         $newSubaccount->codsubcuenta = $subAccount->codsubcuenta;
         $newSubaccount->descripcion = $subAccount->descripcion;

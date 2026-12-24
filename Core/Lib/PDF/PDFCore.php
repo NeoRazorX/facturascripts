@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -147,7 +147,7 @@ abstract class PDFCore extends ExportBase
                 break;
 
             case 'image/png':
-                $this->pdf->addPngFromFile($file->path, $xPos, $yPos, $width, $height);
+                $this->addPngFromFile($file->path, $xPos, $yPos, $width, $height);
                 break;
         }
     }
@@ -174,8 +174,30 @@ abstract class PDFCore extends ExportBase
                 break;
 
             case 'png':
-                $this->pdf->addPngFromFile($filePath, $xPos, $yPos, $width, $height);
+                $this->addPngFromFile($filePath, $xPos, $yPos, $width, $height);
                 break;
+        }
+    }
+
+    /**
+     * Añade una imagen PNG silenciando los avisos de funciones obsoletas de la librería PDF,
+     * que llama a imagedestroy() (obsoleta desde PHP 8.5) con las imágenes con transparencia.
+     *
+     * @param string $filePath
+     * @param int|float $xPos
+     * @param int|float $yPos
+     * @param int|float $width
+     * @param int|float $height
+     */
+    protected function addPngFromFile(string $filePath, $xPos, $yPos, $width, $height): void
+    {
+        $level = error_reporting();
+        error_reporting($level & ~E_DEPRECATED);
+
+        try {
+            $this->pdf->addPngFromFile($filePath, $xPos, $yPos, $width, $height);
+        } finally {
+            error_reporting($level);
         }
     }
 

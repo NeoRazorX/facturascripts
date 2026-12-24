@@ -279,7 +279,9 @@ class SalesHeaderHTML
             '<button class="btn btn-outline-secondary" type="button" title="' . Tools::trans('non-editable-document')
             . '"><i class="fa-solid fa-lock"></i></button>';
 
-        $html = '<div class="col-sm-6 col-md-4 col-lg">'
+        // en documentos nuevos, en móvil, compartimos fila con el botón de detalle
+        $css = empty($model->id()) ? 'col-8 col-sm-6' : 'col-sm-6';
+        $html = '<div class="' . $css . ' col-md-4 col-lg">'
             . '<div class="mb-2">'
             . '<a href="' . self::$cliente->url() . '">' . Tools::trans('customer') . '</a>'
             . '<input type="hidden" name="codcliente" value="' . $model->codcliente . '"/>'
@@ -354,7 +356,7 @@ class SalesHeaderHTML
             return '';
         }
 
-        $css = $new ? 'col-sm-auto' : 'col-sm';
+        $css = $new ? 'col-4 col-sm-auto' : 'col';
         return '<div class="' . $css . '">'
             . '<div class="mb-2">'
             . '<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#headerModal">'
@@ -422,7 +424,7 @@ class SalesHeaderHTML
 
         $attributes = $model->editable ? 'name="finoferta"' : 'disabled=""';
         $value = empty($model->finoferta) ? '' : 'value="' . date('Y-m-d', strtotime($model->finoferta)) . '"';
-        return '<div class="col-sm-6 col-md-4 col-lg">'
+        return '<div class="col-6 col-md-4 col-lg">'
             . '<div class="mb-2">' . $label
             . '<input type="date" ' . $attributes . ' ' . $value . ' class="form-control"/>'
             . '</div>'
@@ -489,7 +491,7 @@ class SalesHeaderHTML
     private static function numero2(SalesDocument $model): string
     {
         $attributes = $model->editable ? 'name="numero2" maxlength="50" placeholder="' . Tools::trans('optional') . '"' : 'disabled=""';
-        return empty($model->codcliente) ? '' : '<div class="col-sm-6 col-md-4 col-lg">'
+        return empty($model->codcliente) ? '' : '<div class="col-6 col-md-4 col-lg">'
             . '<div class="mb-2">'
             . Tools::trans('number2')
             . '<input type="text" ' . $attributes . ' value="' . Tools::noHtml($model->numero2) . '" class="form-control"/>'

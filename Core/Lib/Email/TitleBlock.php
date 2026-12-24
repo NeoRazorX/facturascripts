@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2023-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2023-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -59,7 +59,25 @@ class TitleBlock extends BaseBlock
     {
         $this->footer = $footer;
         $return = $this->pipe('render');
-        return $return ?? '<' . $this->type . ' class="' . (empty($this->css) ? 'title' : $this->css) . '">'
-        . $this->text . '</' . $this->type . '>';
+        return $return ?? '<' . $this->type . ' class="' . (empty($this->css) ? 'title' : $this->css) . '"'
+        . $this->styleAttribute('margin:0 0 12px 0;' . self::FONT . $this->fontSize() . 'font-weight:bold;color:#1f2933;')
+        . '>' . $this->text . '</' . $this->type . '>';
+    }
+
+    protected function fontSize(): string
+    {
+        switch (strtolower($this->type)) {
+            case 'h1':
+                return 'font-size:26px;line-height:34px;';
+
+            case 'h2':
+                return 'font-size:24px;line-height:31px;';
+
+            case 'h3':
+                return 'font-size:19px;line-height:26px;';
+
+            default:
+                return 'font-size:16px;line-height:24px;';
+        }
     }
 }

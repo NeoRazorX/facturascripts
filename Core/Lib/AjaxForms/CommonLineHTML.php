@@ -138,8 +138,8 @@ trait CommonLineHTML
         $attributes = $editable ?
             'name="codimpuesto_' . $idlinea . '" onchange="return ' . $jsFunc . '(\'recalculate-line\', \'0\');"' :
             'disabled=""';
-        return '<div class="col-sm col-lg-1 order-6">'
-            . '<div class="d-lg-none mt-3 small">' . Tools::trans('tax') . '</div>'
+        return '<div class="col-5 col-sm col-lg-1 order-6">'
+            . '<div class="d-lg-none mt-2 small">' . Tools::trans('tax') . '</div>'
             . '<select ' . $attributes . ' class="form-select form-select-sm border-0">' . implode('', $options) . '</select>'
             . '<input type="hidden" name="iva_' . $idlinea . '" value="' . $line->iva . '"/>'
             . '</div>';
@@ -157,7 +157,7 @@ trait CommonLineHTML
         $columnMd = empty($line->referencia) ? 12 : 8;
         $columnSm = empty($line->referencia) ? 10 : 8;
         return '<div class="col-sm-' . $columnSm . ' col-md-' . $columnMd . ' col-lg order-2">'
-            . '<div class="d-lg-none mt-3 small">' . Tools::trans('description') . '</div>'
+            . '<div class="d-lg-none mt-2 small">' . Tools::trans('description') . '</div>'
             . '<textarea ' . $attributes . ' class="form-control form-control-sm border-0 doc-line-desc" rows="' . $rows . '">'
             . $line->descripcion . '</textarea></div>';
     }
@@ -167,8 +167,8 @@ trait CommonLineHTML
         $attributes = $model->editable ?
             'name="dtopor_' . $idlinea . '" min="0" max="100" step="1" onkeyup="return ' . $jsFunc . '(\'recalculate-line\', \'0\', event);"' :
             'disabled=""';
-        return '<div class="col-sm col-lg-1 order-5">'
-            . '<div class="d-lg-none mt-3 small">' . Tools::trans('percentage-discount') . '</div>'
+        return '<div class="col-4 col-sm col-lg-1 order-5">'
+            . '<div class="d-lg-none mt-2 small">' . Tools::trans('percentage-discount') . '</div>'
             . '<input type="number" ' . $attributes . ' value="' . $line->dtopor . '" class="form-control form-control-sm text-lg-center border-0"/>'
             . '</div>';
     }
@@ -337,7 +337,9 @@ trait CommonLineHTML
         $numlinea = self::$numlines > 10 ? self::$num . '. ' : '';
 
         if (empty($line->referencia)) {
-            return '<div class="col-sm-2 col-lg-1 order-1">' . $sortable . '<div class="small text-break">' . $numlinea . '</div></div>';
+            // en móvil ocultamos la columna si no hay nada que mostrar
+            $css = empty($numlinea) ? ' d-none d-sm-block' : '';
+            return '<div class="col-sm-2 col-lg-1 order-1' . $css . '">' . $sortable . '<div class="small text-break">' . $numlinea . '</div></div>';
         }
 
         $link = isset(self::$variants[$line->referencia]) ?

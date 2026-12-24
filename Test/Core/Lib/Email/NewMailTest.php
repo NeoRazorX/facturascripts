@@ -20,13 +20,16 @@
 namespace FacturaScripts\Test\Core\Lib\Email;
 
 use FacturaScripts\Core\Lib\Email\BaseBlock;
+use FacturaScripts\Core\Lib\Email\BoxBlock;
 use FacturaScripts\Core\Lib\Email\ButtonBlock;
 use FacturaScripts\Core\Lib\Email\HtmlBlock;
 use FacturaScripts\Core\Lib\Email\NewMail;
 use FacturaScripts\Core\Lib\Email\SpaceBlock;
+use FacturaScripts\Core\Lib\Email\TableBlock;
 use FacturaScripts\Core\Lib\Email\TextBlock;
 use FacturaScripts\Core\Lib\Email\TitleBlock;
 use FacturaScripts\Core\Model\EmailSent;
+use FacturaScripts\Core\Model\Empresa;
 use FacturaScripts\Core\Tools;
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPUnit\Framework\TestCase;
@@ -143,6 +146,66 @@ final class NewMailTest extends TestCase
         $this->assertEmpty($blocks, 'Hay bloques cuando no debería haber ninguno');
     }
 
+    public function testBlocksInlineStyles(): void
+    {
+        // con la plantilla del core, los bloques llevan sus estilos en línea
+        foreach ($this->getStyledBlocks() as $block) {
+            $this->assertStringContainsString(' style="', $block->render(), get_class($block));
+        }
+
+        // el estilo indicado se añade al final, para que tenga prioridad
+        $this->assertMatchesRegularExpression(
+            '#<p class="text" style="[^"]*color:\#1f2933;color:red">Hola</p>#',
+            (new TextBlock('Hola', '', 'color:red'))->render()
+        );
+
+        // con clases propias solo se aplica el estilo indicado
+        $this->assertSame('<p class="mi-clase">Hola</p>', (new TextBlock('Hola', 'mi-clase'))->render());
+        $this->assertSame(
+            '<p class="mi-clase" style="color:red">Hola</p>',
+            (new TextBlock('Hola', 'mi-clase', 'color:red'))->render()
+        );
+    }
+
+    public function testBlocksWithPluginTemplate(): void
+    {
+        // la plantilla de un plugin define el aspecto de los bloques con sus propias clases
+        NewMail::setTemplate('PluginTemplate.html.twig');
+        foreach ($this->getStyledBlocks() as $block) {
+            $this->assertStringNotContainsString('style=', $block->render(), get_class($block));
+        }
+    }
+
+    public function testRenderTemplate(): void
+    {
+        $mail = NewMail::create()
+            ->subject('test subject')
+            ->body('test body');
+        $mail->signature = 'test signature';
+        $mail->empresa = new Empresa([
+            'ciudad' => 'Alicante',
+            'codpostal' => '03001',
+            'direccion' => 'Calle Mayor 12',
+            'email' => 'test@example.com',
+            'nombre' => 'L&#39;Empresa, S.L.',
+            'nombrecorto' => 'L&#39;Empresa',
+            'telefono1' => '600000000',
+        ]);
+        $html = $this->renderMail($mail);
+
+        $this->assertStringContainsString('test body</p>', $html);
+        $this->assertStringContainsString('test signature</p>', $html);
+        $this->assertStringContainsString('L&#39;Empresa, S.L. · Calle Mayor 12, 03001 Alicante', $html);
+        $this->assertStringContainsString('600000000 · test@example.com', $html);
+
+        // sin dirección ni contacto no quedan separadores sueltos
+        $mail = NewMail::create()->subject('test subject')->body('test body');
+        $mail->empresa = new Empresa(['nombre' => 'Empresa', 'nombrecorto' => 'Empresa']);
+        $mail->empresa->ciudad = $mail->empresa->codpostal = $mail->empresa->direccion = null;
+        $mail->empresa->email = $mail->empresa->telefono1 = null;
+        $this->assertStringNotContainsString('·', $this->renderMail($mail));
+    }
+
     public function testSaveMailSentIgnoresEmbeddedImages(): void
     {
         $mail = $this->getMailToSave();
@@ -178,6 +241,8 @@ final class NewMailTest extends TestCase
 
     protected function tearDown(): void
     {
+        NewMail::setTemplate(NewMail::DEFAULT_TEMPLATE);
+
         if ($this->address) {
             foreach (EmailSent::allWhereEq('addressee', $this->address) as $email) {
                 $email->delete();
@@ -207,5 +272,24 @@ final class NewMailTest extends TestCase
     private function getPhpMailer(NewMail $mail): PHPMailer
     {
         return (new ReflectionProperty($mail, 'mail'))->getValue($mail);
+    }
+
+    /** @return BaseBlock[] */
+    private function getStyledBlocks(): array
+    {
+        return [
+            new BoxBlock([]),
+            new ButtonBlock('Ver', 'https://example.com'),
+            new TableBlock(['Concepto'], [['Valor']]),
+            new TextBlock('Hola'),
+            new TitleBlock('Hola'),
+        ];
+    }
+
+    private function renderMail(NewMail $mail): string
+    {
+        (new ReflectionMethod($mail, 'renderHTML'))->invoke($mail);
+
+        return (new ReflectionProperty($mail, 'html'))->getValue($mail);
     }
 }

@@ -92,7 +92,6 @@ final class PluginsDeployTest extends TestCase
         file_put_contents(Tools::folder('MyFiles', 'Tmp', self::FOLDER, $fileName), $code);
 
         $method = new ReflectionMethod(PluginsDeploy::class, 'getClassType');
-        $method->setAccessible(true);
 
         return $method->invoke(null, $fileName, self::FOLDER, 'MyFiles', 'Tmp');
     }

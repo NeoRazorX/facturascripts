@@ -229,7 +229,6 @@ final class UpdaterTest extends TestCase
         $controller->request = new Request(['query' => $query]);
 
         $method = new ReflectionMethod(Updater::class, 'canPostUpdate');
-        $method->setAccessible(true);
 
         return $method->invoke($controller);
     }

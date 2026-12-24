@@ -74,6 +74,7 @@ final class EditProductoTest extends TestCase
         // un empleado cuyo único permiso es ver productos
         $user = $this->getRandomUser();
         $this->assertTrue($user->save(), 'can-not-save-user');
+        $this->removeUserRoles($user);
         $role = new Role();
         $role->codrole = 'test' . mt_rand(1, 9999);
         $role->descripcion = $role->codrole;
@@ -306,11 +307,9 @@ final class EditProductoTest extends TestCase
         $response = new Response();
         $response->disableSend(true);
         $property = new \ReflectionProperty(EditProducto::class, 'response');
-        $property->setAccessible(true);
         $property->setValue($controller, $response);
 
         $method = new ReflectionMethod(EditProducto::class, 'sortImagesAction');
-        $method->setAccessible(true);
         $this->assertFalse($method->invoke($controller));
 
         return json_decode($response->getContent(), true);

@@ -1,5 +1,8 @@
 {% extends "Master/MicroTemplate.html.twig" %}
 
+{% set monthDay = 'now' | date('m-d') %}
+{% set christmas = monthDay >= '12-15' or monthDay <= '01-06' %}
+
 {% block body %}
     {{ parent() }}
     <div class="container">
@@ -8,10 +11,13 @@
                 <form action="{{ asset('login') }}" method="post" class="form" data-single-submit>
                     {{ formToken() }}
                     <input type="hidden" name="action" value="login">
-                    <div class="card mt-4">
-                        <a href="{{ asset('login') }}">
-                            {% set idfile = settings('default','idloginimage', 0) %}
+                    {% set idfile = settings('default','idloginimage', 0) %}
+                    <div class="card {{ christmas and not idfile ? 'mt-5' : 'mt-4' }}">
+                        <a href="{{ asset('login') }}" class="position-relative">
                             {{ _self.loadLogo(idfile) }}
+                            {% if christmas and not idfile %}
+                                <img class="login-hat" src="{{ asset('Dinamic/Assets/Images/santa-hat.svg') }}" alt=""/>
+                            {% endif %}
                         </a>
                         <div class="card-body d-grid">
                             <p class="card-text text-center">{{ trans('login-text') }}</p>
@@ -155,6 +161,9 @@
             background-color: #333A40;
         }
     </style>
+    {% if christmas %}
+        <link rel="stylesheet" href="{{ asset('Dinamic/Assets/CSS/LoginChristmas.css', version = true) }}"/>
+    {% endif %}
 {% endblock %}
 
 {% macro loadLogo(idfile) %}

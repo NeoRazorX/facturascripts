@@ -20,6 +20,8 @@
 namespace FacturaScripts\Test\Core\Model;
 
 use Closure;
+use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Lib\TaxExceptions;
 use FacturaScripts\Core\Model\Almacen;
 use FacturaScripts\Core\Model\AttachedFile;
@@ -697,6 +699,43 @@ final class ProductoTest extends TestCase
 
         // eliminamos la imagen subida
         $this->assertTrue($model->delete(), 'can-not-delete-file');
+    }
+
+    public function testDeleteInsideCallerTransactionWithoutImagesTable(): void
+    {
+        $product = $this->getTestProduct();
+        $this->assertTrue($product->save(), 'product-cant-save');
+
+        // apartamos la tabla de imágenes, si ya existe, para simular que todavía no se ha creado
+        $db = new DataBase();
+        $table = ProductoImagen::tableName();
+        $backup = $table . '_test';
+        $renamed = $db->tableExists($table);
+        if ($renamed) {
+            $this->assertTrue($db->exec('ALTER TABLE ' . $table . ' RENAME TO ' . $backup . ';'));
+        }
+
+        try {
+            $this->assertFalse($db->tableExists($table));
+            $this->assertTrue($db->beginTransaction());
+            MiniLog::clear('database');
+
+            $this->assertSame([], $product->getImages());
+            $this->assertTrue($product->delete(), 'product-cant-delete');
+            $this->assertFalse($product->exists(), 'product-should-not-exist');
+
+            // MySQL no aborta la transacción si falla una consulta, así que comprobamos el log
+            $this->assertEmpty(MiniLog::read('database', ['critical', 'error']));
+        } finally {
+            $db->rollback();
+            if ($renamed) {
+                $db->exec('ALTER TABLE ' . $backup . ' RENAME TO ' . $table . ';');
+            }
+        }
+
+        // el llamador ha deshecho la eliminación
+        $this->assertTrue($product->exists(), 'product-should-exist');
+        $this->assertTrue($product->delete(), 'product-cant-delete');
     }
 
     public function testDetectChangesWithLeadingZeroes(): void
