@@ -23,11 +23,17 @@ use Closure;
 use FacturaScripts\Core\Lib\Calculator;
 use FacturaScripts\Core\Lib\ReceiptGenerator;
 use FacturaScripts\Core\Model\Base\ModelCore;
+use FacturaScripts\Core\Model\Base\SalesDocument;
+use FacturaScripts\Core\Model\AlbaranCliente;
 use FacturaScripts\Core\Model\Asiento;
+use FacturaScripts\Core\Model\Cliente;
+use FacturaScripts\Core\Model\Divisa;
 use FacturaScripts\Core\Model\FacturaCliente;
 use FacturaScripts\Core\Model\FormaPago;
 use FacturaScripts\Core\Model\PagoCliente;
+use FacturaScripts\Core\Model\PedidoCliente;
 use FacturaScripts\Core\Model\ReciboCliente;
+use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use FacturaScripts\Test\Traits\RandomDataTrait;
@@ -549,6 +555,125 @@ final class ReciboClienteTest extends TestCase
         $this->assertTrue($subject->delete(), 'can-not-delete-subject');
     }
 
+    public function testCustomerRiskConvertsForeignOrder(): void
+    {
+        $customer = $this->newRiskCustomer(5000);
+
+        // 10.000 MXN a 20 pesos por euro son 500 euros
+        $order = $this->newRiskDocument(new PedidoCliente(), $customer, 10000, 'MXN', 20);
+        $this->assertCustomerRisk(500, $customer);
+
+        // el cliente no ha llegado a su límite, así que admite otro pedido
+        $order2 = $this->newRiskDocument(new PedidoCliente(), $customer, 100, 'EUR', 1);
+        $this->assertCustomerRisk(600, $customer);
+
+        $this->deleteRiskData($customer, [$order2, $order]);
+    }
+
+    public function testCustomerRiskConvertsForeignInvoice(): void
+    {
+        $customer = $this->newRiskCustomer(5000);
+
+        // 4.500 GBP a 0,85 libras por euro son 5.294,12 euros
+        $invoice = $this->newRiskDocument(new FacturaCliente(), $customer, 4500, 'GBP', 0.85);
+        $this->assertCustomerRisk(5294.12, $customer);
+
+        // el cliente ha superado su límite, así que no admite otro pedido
+        $order = new PedidoCliente();
+        $this->assertTrue($order->setSubject($customer), 'can-not-set-customer');
+        $order->total = $order->neto = 100;
+        $this->assertFalse($order->save(), 'customer-over-maximum-risk');
+
+        $this->deleteRiskData($customer, [$invoice]);
+    }
+
+    public function testCustomerRiskWithPartPaidForeignInvoice(): void
+    {
+        $customer = $this->newRiskCustomer();
+        $invoice = $this->newRiskDocument(new FacturaCliente(), $customer, 10000, 'MXN', 20);
+
+        // sustituimos sus recibos por dos de 5.000 MXN
+        foreach ($invoice->getReceipts() as $receipt) {
+            $this->assertTrue($receipt->delete(), 'can-not-delete-receipt');
+        }
+        $generator = new ReceiptGenerator();
+        $this->assertTrue($generator->generate($invoice, 2), 'can-not-create-new-receipts');
+        $receipts = $invoice->getReceipts();
+        $this->assertCount(2, $receipts, 'bad-invoice-receipts-count');
+        $this->assertCustomerRisk(500, $customer);
+
+        // pagamos uno: quedan 5.000 MXN, que son 250 euros
+        $receipts[0]->pagado = true;
+        $this->assertTrue($receipts[0]->save(), 'can-not-set-paid-receipt');
+        $this->assertCustomerRisk(250, $customer);
+
+        $this->deleteRiskData($customer, [$invoice]);
+    }
+
+    public function testCustomerRiskWithNonEuroCompany(): void
+    {
+        // la empresa trabaja en una divisa de la que hacen falta 2 unidades por euro
+        $currency = new Divisa();
+        $currency->coddivisa = 'TSR';
+        $currency->descripcion = 'Test risk';
+        $currency->tasaconv = 2;
+        $this->assertTrue($currency->save(), 'can-not-save-currency');
+
+        $oldCurrency = Tools::settings('default', 'coddivisa');
+        Tools::settingsSet('default', 'coddivisa', $currency->coddivisa);
+        try {
+            $customer = $this->newRiskCustomer();
+            $order1 = $this->newRiskDocument(new PedidoCliente(), $customer, 50, 'TSR', 2);
+            $this->assertCustomerRisk(50, $customer);
+
+            // 100 EUR son 200 TSR
+            $order2 = $this->newRiskDocument(new PedidoCliente(), $customer, 100, 'EUR', 1);
+            $this->assertCustomerRisk(250, $customer);
+
+            // 1.000 MXN a 20 pesos por euro son 50 EUR, es decir, 100 TSR
+            $order3 = $this->newRiskDocument(new PedidoCliente(), $customer, 1000, 'MXN', 20);
+            $this->assertCustomerRisk(350, $customer);
+
+            $this->deleteRiskData($customer, [$order3, $order2, $order1]);
+        } finally {
+            Tools::settingsSet('default', 'coddivisa', $oldCurrency);
+        }
+
+        $this->assertTrue($currency->delete(), 'can-not-delete-currency');
+    }
+
+    public function testCustomerRiskWithoutConversion(): void
+    {
+        $customer = $this->newRiskCustomer();
+
+        // los documentos en la divisa de la empresa no se convierten, sea cual sea su tasa
+        $docs = [
+            $this->newRiskDocument(new FacturaCliente(), $customer, 1234.56, 'EUR', 1),
+            $this->newRiskDocument(new AlbaranCliente(), $customer, 0.07, 'EUR', 1),
+            $this->newRiskDocument(new PedidoCliente(), $customer, 99.99, 'EUR', 1.5),
+        ];
+        $this->assertCustomerRisk(1334.62, $customer);
+
+        // tampoco los que tienen una tasa vacía, 0 o negativa
+        $docs[] = $this->newRiskDocument(new PedidoCliente(), $customer, 100, 'MXN', null);
+        $docs[] = $this->newRiskDocument(new PedidoCliente(), $customer, 100, 'MXN', 0);
+        $docs[] = $this->newRiskDocument(new PedidoCliente(), $customer, 100, 'MXN', -20);
+        $this->assertCustomerRisk(1634.62, $customer);
+
+        $this->deleteRiskData($customer, $docs);
+    }
+
+    public function testCustomerRiskIsRoundedOnce(): void
+    {
+        // 1 / 3 + 1 / 3 son 0,67, pero redondeando cada documento serían 0,66
+        $customer = $this->newRiskCustomer();
+        $note = $this->newRiskDocument(new AlbaranCliente(), $customer, 1, 'MXN', 3);
+        $order = $this->newRiskDocument(new PedidoCliente(), $customer, 1, 'MXN', 3);
+        $this->assertCustomerRisk(0.67, $customer);
+
+        $this->deleteRiskData($customer, [$order, $note]);
+    }
+
     public function testPayReceiptCreatesPayment(): void
     {
         // creamos una factura
@@ -819,6 +944,58 @@ final class ReciboClienteTest extends TestCase
         $this->assertFalse($payments[0]->exists(), 'payment-should-be-deleted');
         $this->assertTrue($subject->getDefaultAddress()->delete(), 'contacto-cant-delete');
         $this->assertTrue($subject->delete(), 'can-not-delete-subject');
+    }
+
+    private function assertCustomerRisk(float $expected, Cliente $customer): void
+    {
+        $this->assertTrue($customer->reload(), 'can-not-reload-customer');
+        $this->assertSame($expected, (float)$customer->riesgoalcanzado, 'bad-customer-risk');
+    }
+
+    private function deleteRiskData(Cliente $customer, array $docs): void
+    {
+        foreach ($docs as $doc) {
+            $this->assertTrue($doc->delete(), 'can-not-delete-document');
+        }
+
+        $this->assertCustomerRisk(0, $customer);
+        $this->assertTrue($customer->getDefaultAddress()->delete(), 'contacto-cant-delete');
+        $this->assertTrue($customer->delete(), 'can-not-delete-customer');
+    }
+
+    private function newRiskCustomer(float $maxRisk = 0): Cliente
+    {
+        $customer = $this->getRandomCustomer(__CLASS__);
+        $customer->riesgomax = $maxRisk;
+        $this->assertTrue($customer->save(), 'can-not-save-customer');
+
+        return $customer;
+    }
+
+    private function newRiskDocument(
+        SalesDocument $doc,
+        Cliente $customer,
+        float $total,
+        string $currency,
+        ?float $rate
+    ): SalesDocument {
+        $this->assertTrue($doc->setSubject($customer), 'can-not-set-customer');
+        $doc->coddivisa = $currency;
+        $doc->tasaconv = $rate;
+        $this->assertTrue($doc->save(), 'can-not-save-document');
+
+        // añadimos una línea sin impuestos, para que el total sea el importe indicado
+        $line = $doc->getNewLine();
+        $line->cantidad = 1;
+        $line->pvpunitario = $total;
+        $line->setTax(null);
+        $this->assertTrue($line->save(), 'can-not-save-line');
+
+        $lines = $doc->getLines();
+        $this->assertTrue(Calculator::calculate($doc, $lines, true), 'can-not-update-document');
+        $this->assertEquals($total, $doc->total, 'bad-document-total');
+
+        return $doc;
     }
 
     protected function tearDown(): void
