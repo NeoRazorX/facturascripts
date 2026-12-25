@@ -51,6 +51,9 @@ final class ReciboClienteTest extends TestCase
     /** @var int|null */
     public static $blockedReceipt;
 
+    /** @var string|null Divisa de la empresa que hay que restaurar al terminar el test. */
+    private $oldCurrency;
+
     public static function setUpBeforeClass(): void
     {
         self::setDefaultSettings();
@@ -557,6 +560,7 @@ final class ReciboClienteTest extends TestCase
 
     public function testCustomerRiskConvertsForeignOrder(): void
     {
+        $this->setCompanyCurrency('EUR');
         $customer = $this->newRiskCustomer(5000);
 
         // 10.000 MXN a 20 pesos por euro son 500 euros
@@ -572,6 +576,7 @@ final class ReciboClienteTest extends TestCase
 
     public function testCustomerRiskConvertsForeignInvoice(): void
     {
+        $this->setCompanyCurrency('EUR');
         $customer = $this->newRiskCustomer(5000);
 
         // 4.500 GBP a 0,85 libras por euro son 5.294,12 euros
@@ -589,6 +594,7 @@ final class ReciboClienteTest extends TestCase
 
     public function testCustomerRiskWithPartPaidForeignInvoice(): void
     {
+        $this->setCompanyCurrency('EUR');
         $customer = $this->newRiskCustomer();
         $invoice = $this->newRiskDocument(new FacturaCliente(), $customer, 10000, 'MXN', 20);
 
@@ -619,31 +625,27 @@ final class ReciboClienteTest extends TestCase
         $currency->tasaconv = 2;
         $this->assertTrue($currency->save(), 'can-not-save-currency');
 
-        $oldCurrency = Tools::settings('default', 'coddivisa');
-        Tools::settingsSet('default', 'coddivisa', $currency->coddivisa);
-        try {
-            $customer = $this->newRiskCustomer();
-            $order1 = $this->newRiskDocument(new PedidoCliente(), $customer, 50, 'TSR', 2);
-            $this->assertCustomerRisk(50, $customer);
+        $this->setCompanyCurrency($currency->coddivisa);
+        $customer = $this->newRiskCustomer();
+        $order1 = $this->newRiskDocument(new PedidoCliente(), $customer, 50, 'TSR', 2);
+        $this->assertCustomerRisk(50, $customer);
 
-            // 100 EUR son 200 TSR
-            $order2 = $this->newRiskDocument(new PedidoCliente(), $customer, 100, 'EUR', 1);
-            $this->assertCustomerRisk(250, $customer);
+        // 100 EUR son 200 TSR
+        $order2 = $this->newRiskDocument(new PedidoCliente(), $customer, 100, 'EUR', 1);
+        $this->assertCustomerRisk(250, $customer);
 
-            // 1.000 MXN a 20 pesos por euro son 50 EUR, es decir, 100 TSR
-            $order3 = $this->newRiskDocument(new PedidoCliente(), $customer, 1000, 'MXN', 20);
-            $this->assertCustomerRisk(350, $customer);
+        // 1.000 MXN a 20 pesos por euro son 50 EUR, es decir, 100 TSR
+        $order3 = $this->newRiskDocument(new PedidoCliente(), $customer, 1000, 'MXN', 20);
+        $this->assertCustomerRisk(350, $customer);
 
-            $this->deleteRiskData($customer, [$order3, $order2, $order1]);
-        } finally {
-            Tools::settingsSet('default', 'coddivisa', $oldCurrency);
-        }
-
+        $this->deleteRiskData($customer, [$order3, $order2, $order1]);
+        $this->restoreCompanyCurrency();
         $this->assertTrue($currency->delete(), 'can-not-delete-currency');
     }
 
     public function testCustomerRiskWithoutConversion(): void
     {
+        $this->setCompanyCurrency('EUR');
         $customer = $this->newRiskCustomer();
 
         // los documentos en la divisa de la empresa no se convierten, sea cual sea su tasa
@@ -665,6 +667,7 @@ final class ReciboClienteTest extends TestCase
 
     public function testCustomerRiskIsRoundedOnce(): void
     {
+        $this->setCompanyCurrency('EUR');
         // 1 / 3 + 1 / 3 son 0,67, pero redondeando cada documento serían 0,66
         $customer = $this->newRiskCustomer();
         $note = $this->newRiskDocument(new AlbaranCliente(), $customer, 1, 'MXN', 3);
@@ -998,8 +1001,26 @@ final class ReciboClienteTest extends TestCase
         return $doc;
     }
 
+    private function restoreCompanyCurrency(): void
+    {
+        if (null !== $this->oldCurrency) {
+            Tools::settingsSet('default', 'coddivisa', $this->oldCurrency);
+            $this->oldCurrency = null;
+        }
+    }
+
+    /**
+     * Cambia la divisa de la empresa hasta que termine el test. No todos los países usan el euro.
+     */
+    private function setCompanyCurrency(string $code): void
+    {
+        $this->oldCurrency = Tools::settings('default', 'coddivisa');
+        Tools::settingsSet('default', 'coddivisa', $code);
+    }
+
     protected function tearDown(): void
     {
+        $this->restoreCompanyCurrency();
         $this->logErrors();
     }
 }
