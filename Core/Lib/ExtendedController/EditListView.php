@@ -24,6 +24,7 @@ use FacturaScripts\Core\Request;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Dinamic\Lib\AssetManager;
 use FacturaScripts\Dinamic\Lib\ExportManager;
+use FacturaScripts\Dinamic\Lib\Widget\RowButton;
 
 /**
  * View definition for its use in ExtendedControllers
@@ -43,6 +44,25 @@ class EditListView extends BaseView
      */
     public $selected;
 
+    /** @var RowButton[] */
+    protected $topButtons = [];
+
+    /**
+     * Añade un botón general de la pestaña, que se muestra una sola vez junto al de añadir.
+     * Los de addButton() se repiten en cada registro. Solo admite los tipos js y link, y no se
+     * muestra en el modo de una línea.
+     *
+     * @param array $btnArray
+     *
+     * @return EditListView
+     */
+    public function addTopButton(array $btnArray): EditListView
+    {
+        $this->topButtons[] = new RowButton($btnArray);
+
+        return $this;
+    }
+
     /**
      * Method to export the view data.
      *
@@ -61,6 +81,14 @@ class EditListView extends BaseView
         return $exportManager->addListModelPage(
             $this->model, $this->where, $this->order, 0, $this->getColumns(), $this->title
         );
+    }
+
+    /**
+     * @return RowButton[]
+     */
+    public function getTopButtons(): array
+    {
+        return $this->topButtons;
     }
 
     /**

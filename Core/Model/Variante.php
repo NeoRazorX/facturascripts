@@ -48,6 +48,9 @@ class Variante extends ModelClass
     /** @var int|float Precio de coste de la variante. */
     public $coste;
 
+    /** @var bool Indica si se debe omitir la actualización automática del producto. */
+    protected $disable_product_update = false;
+
     /** @var int Identificador del primer valor de atributo de la variante. */
     public $idatributovalor1;
 
@@ -158,6 +161,15 @@ class Variante extends ModelClass
 
         // las imágenes se eliminan en onDeleteBefore()
         return parent::delete();
+    }
+
+    /**
+     * Evita que save() actualice el producto. Al guardar muchas variantes seguidas es más
+     * rápido desactivarlo y llamar a updateInfo() del producto al terminar.
+     */
+    public function disableProductUpdate(bool $disable = true): void
+    {
+        $this->disable_product_update = $disable;
     }
 
     /**
@@ -299,7 +311,9 @@ class Variante extends ModelClass
         }
 
         if (parent::save()) {
-            $this->getProducto()->updateInfo();
+            if (false === $this->disable_product_update) {
+                $this->getProducto()->updateInfo();
+            }
             return true;
         }
 

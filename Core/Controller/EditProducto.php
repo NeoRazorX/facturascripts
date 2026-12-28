@@ -29,8 +29,11 @@ use FacturaScripts\Core\Model\ProductoImagen;
 use FacturaScripts\Core\Lib\TaxExceptions;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\Where;
+use FacturaScripts\Dinamic\Lib\VariantGenerator;
 use FacturaScripts\Dinamic\Model\Atributo;
+use FacturaScripts\Dinamic\Model\AtributoValor;
 use FacturaScripts\Dinamic\Model\CodeModel;
+use FacturaScripts\Dinamic\Model\Producto;
 use FacturaScripts\Dinamic\Model\Variante;
 
 /**
@@ -159,6 +162,8 @@ class EditProducto extends EditController
         $this->addEditListView($viewName, 'Variante', 'variants', 'fa-solid fa-project-diagram');
 
         $view = $this->tab($viewName);
+        $view->template = 'Tab/EditVariante.html.twig';
+
         $attribute = new Atributo();
         $attCount = $attribute->count();
         if ($attCount < 4) {
@@ -198,6 +203,11 @@ class EditProducto extends EditController
 
             case 'edit-file':
                 return $this->editFileAction();
+
+            case 'generate-variants':
+            case 'variant-attributes':
+            case 'variant-combinations':
+                return $this->variantGeneratorAction($action);
 
             case 'sort-images':
                 return $this->sortImagesAction();
@@ -332,6 +342,15 @@ class EditProducto extends EditController
             case 'EditVariante':
                 $view->loadData('', $where, ['idvariante' => 'DESC']);
                 $this->loadCustomAttributeWidgets($viewName);
+                if ($this->permissions->allowUpdate && AtributoValor::count() > 0) {
+                    $view->addTopButton([
+                        'action' => 'variantGeneratorOpen();',
+                        'color' => 'outline-success',
+                        'icon' => 'fa-solid fa-wand-magic-sparkles',
+                        'label' => 'generate-variants',
+                        'type' => 'js'
+                    ]);
+                }
                 break;
 
             case 'EditStock':
@@ -416,5 +435,84 @@ class EditProducto extends EditController
         $this->response->json(['status' => 'ok']);
 
         return false;
+    }
+
+    /**
+     * Atiende las peticiones del modal para generar variantes. Responde siempre en JSON.
+     */
+    protected function variantGeneratorAction(string $action): bool
+    {
+        $this->setTemplate(false);
+
+        if (false === $this->permissions->allowUpdate) {
+            $this->response->json(['status' => 'error', 'message' => Tools::trans('not-allowed-modify')]);
+            return false;
+        }
+
+        // solo el producto de la url, que es el que comprueba assertActionOwnerData()
+        $product = new Producto();
+        if (false === $product->load($this->request->query('code'))) {
+            $this->response->json(['status' => 'error', 'message' => Tools::trans('record-not-found')]);
+            return false;
+        }
+
+        $generator = new VariantGenerator($product);
+        $result = [];
+        switch ($action) {
+            case 'generate-variants':
+                // no damos el token por consumido, para poder corregir los errores sin recargar.
+                // Repetir la petición no duplica nada, ya que se omiten las combinaciones existentes
+                $token = $this->request->input('multireqtoken', '');
+                if (empty($token) || false === $this->multiRequestProtection->validate($token)) {
+                    Tools::log()->warning('invalid-request');
+                    break;
+                }
+
+                $variants = $generator->generate(
+                    $this->variantGeneratorInput('rows'),
+                    (float)$this->request->input('coste', '0'),
+                    (float)$this->request->input('margen', '0'),
+                    (float)$this->request->input('precio', '0')
+                );
+                if ($variants) {
+                    $result = ['count' => count($variants)];
+                }
+                break;
+
+            case 'variant-attributes':
+                $main = $generator->getMainVariant();
+                $result = [
+                    'attributes' => $generator->getAttributes(),
+                    'coste' => $main->coste ?? 0,
+                    'margen' => $main->margen ?? 0,
+                    'precio' => $main->precio ?? 0
+                ];
+                break;
+
+            case 'variant-combinations':
+                $rows = $generator->combinations($this->variantGeneratorInput('values'));
+                if ($rows) {
+                    $result = ['rows' => $rows];
+                }
+                break;
+        }
+
+        if ($result) {
+            $this->response->json(array_merge(['status' => 'ok'], $result));
+            return false;
+        }
+
+        $messages = array_column(Tools::log()::read('master', $this->logLevels), 'message');
+        $this->response->json(['status' => 'error', 'message' => implode("\n", array_unique($messages))]);
+        return false;
+    }
+
+    /**
+     * Las listas llegan en JSON, en un solo campo, para no depender de max_input_vars.
+     */
+    protected function variantGeneratorInput(string $name): array
+    {
+        $data = json_decode($this->request->input($name, ''), true);
+        return is_array($data) ? $data : [];
     }
 }

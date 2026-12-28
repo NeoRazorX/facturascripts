@@ -1,0 +1,99 @@
+{#
+/**
+ * This file is part of FacturaScripts
+ * Copyright (C) 2026 Carlos Garcia Gomez <carlos@facturascripts.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as
+ * published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program. If not, see http://www.gnu.org/licenses/.
+ */
+#}
+{% include 'Master/EditListView.html.twig' %}
+
+{% set product = (fsc.views | first).model %}
+
+{# -- Variant generator -- #}
+<div class="modal fade" id="modalVariantGenerator" tabindex="-1" aria-labelledby="modalVariantGeneratorLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <form class="modal-content" id="formVariantGenerator" action="{{ asset(product.url()) }}" method="post"
+              data-max-attributes="{{ constant('FacturaScripts\\Dinamic\\Lib\\VariantGenerator::MAX_ATTRIBUTES') }}"
+              data-max-combinations="{{ constant('FacturaScripts\\Dinamic\\Lib\\VariantGenerator::MAX_COMBINATIONS') }}">
+            {{ formToken() }}
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalVariantGeneratorLabel">
+                    <i class="fa-solid fa-wand-magic-sparkles fa-fw" aria-hidden="true"></i> {{ trans('generate-variants') }}
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ trans('close') }}"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning d-none" id="variantGeneratorError" role="alert" style="white-space: pre-line;"></div>
+
+                {# -- Step 1: attributes and values -- #}
+                <div data-variant-step="1">
+                    <p class="text-muted">
+                        {{ trans('generate-variants-desc', {'%max%': constant('FacturaScripts\\Dinamic\\Lib\\VariantGenerator::MAX_ATTRIBUTES')}) }}
+                    </p>
+                    <input type="search" class="form-control mb-3" id="variantGeneratorSearch" autocomplete="off"
+                           placeholder="{{ trans('search') }}" aria-label="{{ trans('search') }}"/>
+                    <div id="variantGeneratorAttributes" data-label-all="{{ trans('select-all') }}"
+                         data-label-none="{{ trans('select-none') }}"></div>
+                </div>
+
+                {# -- Step 2: preview -- #}
+                <div class="d-none" data-variant-step="2">
+                    <div class="row g-2 mb-3">
+                        <div class="col-sm">
+                            <label class="form-label mb-0" for="variantGeneratorCost">{{ trans('cost-price') }}</label>
+                            <input type="number" step="any" name="coste" id="variantGeneratorCost" class="form-control calc-cost"/>
+                        </div>
+                        <div class="col-sm">
+                            <label class="form-label mb-0" for="variantGeneratorMargin">{{ trans('margin') }}</label>
+                            <input type="number" step="any" min="0" name="margen" id="variantGeneratorMargin" class="form-control calc-margin"/>
+                        </div>
+                        <div class="col-sm">
+                            <label class="form-label mb-0" for="variantGeneratorPrice">{{ trans('price') }}</label>
+                            <input type="number" step="any" name="precio" id="variantGeneratorPrice" class="form-control calc-price"/>
+                        </div>
+                    </div>
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead>
+                        <tr>
+                            <th style="width: 1%;">
+                                <input type="checkbox" class="form-check-input" id="variantGeneratorAll" checked
+                                       aria-label="{{ trans('select-all') }}"/>
+                            </th>
+                            <th>{{ trans('attributes') }}</th>
+                            <th>{{ trans('reference') }}</th>
+                        </tr>
+                        </thead>
+                        <tbody id="variantGeneratorRows" data-label-exists="{{ trans('record-already-exists') }}"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span class="me-auto">{{ trans('combinations') }}: <strong id="variantGeneratorCount">0</strong></span>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-variant-step="1">
+                    {{ trans('cancel') }}
+                </button>
+                <button type="button" class="btn btn-primary" id="variantGeneratorNext" data-variant-step="1" disabled>
+                    {{ trans('next') }} <i class="fa-solid fa-arrow-right fa-fw" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="btn btn-secondary d-none" id="variantGeneratorBack" data-variant-step="2">
+                    <i class="fa-solid fa-arrow-left fa-fw" aria-hidden="true"></i> {{ trans('back') }}
+                </button>
+                <button type="submit" class="btn btn-success d-none" id="variantGeneratorSave" data-variant-step="2">
+                    <i class="fa-solid fa-wand-magic-sparkles fa-fw" aria-hidden="true"></i> {{ trans('generate') }}
+                </button>
+            </div>
+        </form>
+    </div>
+</div>

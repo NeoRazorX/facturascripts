@@ -53,6 +53,9 @@
                         <i class="fa-solid fa-plus-square fa-fw" aria-hidden="true"></i>
                         {{ trans('add') }}
                     </button>
+                    {% for button in currentView.getTopButtons() %}
+                        {{ button.renderTop() | raw }}
+                    {% endfor %}
                     {{ currentView.title }}
                 </div>
                 <div class="collapse" id="{{ formName }}Collapse">
@@ -80,6 +83,12 @@
                 });
             });
         </script>
+    {% elseif currentView.getTopButtons() is not empty %}
+        <div class="mb-2">
+            {% for button in currentView.getTopButtons() %}
+                {{ button.renderTop() | raw }}
+            {% endfor %}
+        </div>
     {% endif %}
 
     {# -- Forms -- #}
