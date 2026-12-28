@@ -180,7 +180,10 @@
             <column name="enable-api" order="170">
                 <widget type="checkbox" fieldname="enable_api"/>
             </column>
-            <column name="enable-updates-beta" order="180">
+            <column name="multi-session" order="180">
+                <widget type="checkbox" fieldname="multi_session"/>
+            </column>
+            <column name="enable-updates-beta" order="190">
                 <widget type="checkbox" fieldname="enableupdatesbeta"/>
             </column>
         </group>
