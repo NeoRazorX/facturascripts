@@ -16,12 +16,20 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+// proveedor y número cuyo aviso ha cerrado el usuario
+let dismissedNumProveedor = null;
+
 function numProveedorInput() {
     const header = document.getElementById('purchasesFormHeader');
     return header === null ? null : header.querySelector('input[name="numproveedor"]');
 }
 
-function hideNumProveedorWarning() {
+function numProveedorKey(input) {
+    const codproveedor = document.forms['purchasesForm']['codproveedor'];
+    return JSON.stringify([codproveedor ? codproveedor.value : '', input.value.trim()]);
+}
+
+function disposeNumProveedorTooltip() {
     // la cabecera se re-renderiza entera, así que puede quedar algún tooltip huérfano
     document.querySelectorAll('.tooltip-warning').forEach(function (tip) {
         tip.remove();
@@ -33,20 +41,46 @@ function hideNumProveedorWarning() {
         if (tooltip !== null) {
             tooltip.dispose();
         }
+        input.removeAttribute('aria-describedby');
+    }
+}
+
+function hideNumProveedorWarning() {
+    disposeNumProveedorTooltip();
+
+    const input = numProveedorInput();
+    if (input !== null) {
         input.classList.remove('border-warning');
     }
 }
 
+function dismissNumProveedorWarning() {
+    // quitamos el tooltip, pero el borde sigue indicando el duplicado
+    const input = numProveedorInput();
+    if (input !== null) {
+        dismissedNumProveedor = numProveedorKey(input);
+    }
+    disposeNumProveedorTooltip();
+}
+
 function showNumProveedorWarning(input, message) {
-    const tooltip = new bootstrap.Tooltip(input, {
-        customClass: 'tooltip-warning',
-        placement: 'bottom',
+    // puede haber otra comprobación anterior ya mostrada
+    disposeNumProveedorTooltip();
+    input.classList.add('border-warning');
+
+    // cada recálculo repite la comprobación: si el usuario ya cerró este aviso, no lo repetimos
+    if (dismissedNumProveedor === numProveedorKey(input)) {
+        return;
+    }
+
+    // siempre encima del campo: debajo taparía las cantidades y precios de las líneas
+    new bootstrap.Tooltip(input, {
+        customClass: 'tooltip-warning tooltip-dismissible',
+        fallbackPlacements: ['top'],
+        placement: 'top',
         title: message,
         trigger: 'manual'
-    });
-
-    input.classList.add('border-warning');
-    tooltip.show();
+    }).show();
 }
 
 function checkDuplicatedNumProveedor() {
@@ -97,6 +131,9 @@ $(document).ready(function () {
     }).on('change', '#purchasesFormHeader input[name="numproveedor"]', function () {
         checkDuplicatedNumProveedor();
     });
+
+    // el usuario puede cerrar el aviso haciendo clic sobre él
+    $(document).on('click', '.tooltip-dismissible', dismissNumProveedorWarning);
 
     checkDuplicatedNumProveedor();
 });
