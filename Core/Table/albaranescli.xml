@@ -166,6 +166,10 @@
         <type>text</type>
     </column>
     <column>
+        <name>observacionespriv</name>
+        <type>text</type>
+    </column>
+    <column>
         <name>operacion</name>
         <type>character varying(30)</type>
     </column>

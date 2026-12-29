@@ -150,7 +150,7 @@ class ListFacturaProveedor extends ListBusinessDocument
     protected function createViewRefunds(string $viewName = 'ListFacturaProveedor-rect'): void
     {
         $this->addView($viewName, 'FacturaProveedor', 'refunds', 'fa-solid fa-share-square')
-            ->addSearchFields(['codigo', 'codigorect', 'numproveedor', 'observaciones'])
+            ->addSearchFields(['codigo', 'codigorect', 'numproveedor', 'observaciones', 'observacionespriv'])
             ->addOrderBy(['fecha', 'idfactura'], 'date', 2)
             ->addOrderBy(['total'], 'total')
             ->disableColumn('original', false)

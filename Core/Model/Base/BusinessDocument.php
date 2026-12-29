@@ -72,8 +72,8 @@ abstract class BusinessDocument extends NewModelClass
 
     /** @var array Campos que no se deben copiar al duplicar o transformar el documento. */
     protected static $dont_copy_fields = ['codejercicio', 'codigo', 'codigorect', 'fecha', 'femail', 'hora',
-        'idasiento', 'idestado', 'idfacturarect', 'neto', 'netosindto', 'numero', 'pagada', 'total', 'totalirpf',
-        'totaliva', 'totalrecargo', 'totalsuplidos'];
+        'idasiento', 'idestado', 'idfacturarect', 'neto', 'netosindto', 'numero', 'observacionespriv', 'pagada',
+        'total', 'totalirpf', 'totaliva', 'totalrecargo', 'totalsuplidos'];
 
     /**
      * Primer porcentaje de descuento global del documento.
@@ -158,6 +158,13 @@ abstract class BusinessDocument extends NewModelClass
      * @var string
      */
     public $observaciones;
+
+    /**
+     * Observaciones privadas del documento. No se imprimen ni se copian a otros documentos.
+     *
+     * @var string
+     */
+    public $observacionespriv;
 
     /**
      * Suma total del documento, con impuestos.
@@ -502,6 +509,7 @@ abstract class BusinessDocument extends NewModelClass
     public function test(): bool
     {
         $this->observaciones = Tools::noHtml($this->observaciones);
+        $this->observacionespriv = Tools::noHtml($this->observacionespriv);
 
         // comprobamos el número
         if ((int)$this->numero < 1) {
