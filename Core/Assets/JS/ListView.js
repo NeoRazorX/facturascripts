@@ -1,6 +1,6 @@
 /*!
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2024 Carlos Garcia Gomez  <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez  <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -180,6 +180,8 @@ function dateFilterOnChange(e, form){
 }
 
 function isValidDateInput(input) {
-    // un input type="date" solo devuelve cadena vacía o una fecha válida YYYY-MM-DD
-    return Boolean(input) && /^\d{4}-\d{2}-\d{2}$/.test(input.value);
+    // un input type="date" solo devuelve cadena vacía o una fecha válida YYYY-MM-DD.
+    // Al teclear el año, el navegador ya da la fecha por completa con el primer dígito (0002-12-29),
+    // así que exigimos un año de 4 cifras para no enviar el formulario a medio escribir.
+    return Boolean(input) && /^[1-9]\d{3}-\d{2}-\d{2}$/.test(input.value);
 }
