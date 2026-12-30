@@ -24,6 +24,7 @@ use FacturaScripts\Core\Lib\Calculator;
 use FacturaScripts\Core\Model\ApiKey;
 use FacturaScripts\Core\Model\Base\ModelClass as BaseModelClass;
 use FacturaScripts\Core\Model\Base\ModelTrait as BaseModelTrait;
+use FacturaScripts\Core\Model\Contacto;
 use FacturaScripts\Core\Model\Divisa;
 use FacturaScripts\Core\Model\PedidoProveedor;
 use FacturaScripts\Core\Model\Settings;
@@ -302,6 +303,62 @@ final class APIModelTest extends TestCase
         $this->assertTrue($divisa->load($code));
         $this->assertSame(1.5, $divisa->tasaconv);
         $this->assertTrue($divisa->delete());
+    }
+
+    public function testPostCantOverwriteWithEquivalentKey(): void
+    {
+        // la clave entera se convierte después de buscar duplicados
+        $contact = new Contacto();
+        $contact->nombre = 'test-apimodel';
+        $this->assertTrue($contact->save());
+        foreach (['', '.0', '.4', '.9', 'e0'] as $suffix) {
+            $response = new Response();
+            $this->callApi('Contacto', 'POST', [], [
+                'idcontacto' => $contact->idcontacto . $suffix,
+                'nombre' => 'changed',
+            ], [], $response);
+            $this->assertEquals(Response::HTTP_BAD_REQUEST, $response->getHttpCode(), 'key-suffix: ' . $suffix);
+            $this->assertTrue($contact->reload());
+            $this->assertEquals('test-apimodel', $contact->nombre, 'key-suffix: ' . $suffix);
+        }
+        $this->assertTrue($contact->delete());
+
+        // la clave de texto se recorta en el test() del modelo
+        $serie = $this->getRandomSerie();
+        $this->assertTrue($serie->save());
+        $description = $serie->descripcion;
+        foreach ([' %s', '%s ', "\t%s"] as $format) {
+            $response = new Response();
+            $this->callApi('Serie', 'POST', [], [
+                'codserie' => sprintf($format, $serie->codserie),
+                'descripcion' => 'changed',
+            ], [], $response);
+            $this->assertEquals(Response::HTTP_BAD_REQUEST, $response->getHttpCode(), 'key-format: ' . $format);
+            $this->assertTrue($serie->reload());
+            $this->assertEquals($description, $serie->descripcion, 'key-format: ' . $format);
+        }
+        $this->assertTrue($serie->delete());
+    }
+
+    public function testPutNeverCreatesRecords(): void
+    {
+        $contact = new Contacto();
+        $contact->nombre = 'test-apimodel';
+        $this->assertTrue($contact->save());
+
+        // MySQL encuentra el registro 2 con la clave 2abc y PostgreSQL no lo encuentra
+        $count = Contacto::count();
+        $this->callApi('Contacto', 'PUT', [], ['idcontacto' => $contact->idcontacto . 'abc', 'nombre' => 'changed']);
+        $this->assertEquals($count, Contacto::count());
+
+        // con la clave correcta se modifica
+        $response = new Response();
+        $this->callApi('Contacto', 'PUT', [(string)$contact->idcontacto], ['nombre' => 'changed'], [], $response);
+        $this->assertEquals(Response::HTTP_OK, $response->getHttpCode());
+        $this->assertTrue($contact->reload());
+        $this->assertEquals('changed', $contact->nombre);
+
+        $this->assertTrue($contact->delete());
     }
 
     public function testListRejectsInjectedOperation(): void

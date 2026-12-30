@@ -152,6 +152,12 @@ class APIModel extends APIResourceClass
 
         $this->setModelValues($values);
 
+        // la clave puede cambiar al convertirla (2.4 pasa a 2), así que volvemos a comprobarla
+        if ($this->keyExists()) {
+            $this->setError(Tools::trans('duplicate-record'));
+            return false;
+        }
+
         return $this->saveResource();
     }
 
@@ -177,7 +183,10 @@ class APIModel extends APIResourceClass
             return false;
         }
 
+        // conservamos la clave del registro cargado: con otra, save() crearía un registro nuevo
+        $id = $this->model->id();
         $this->setModelValues($values);
+        $this->model->{$field} = $id;
 
         return $this->saveResource();
     }
@@ -390,6 +399,34 @@ class APIModel extends APIResourceClass
 
         $this->returnResult($data);
         return true;
+    }
+
+    /**
+     * Comprueba si ya existe un registro con la clave primaria del modelo. En las claves de
+     * texto prueba también sin espacios y con el HTML escapado, como las guardan los modelos
+     * después de su test().
+     *
+     * @return bool
+     */
+    private function keyExists(): bool
+    {
+        if ($this->model->exists()) {
+            return true;
+        }
+
+        $id = $this->model->id();
+        if (false === is_string($id)) {
+            return false;
+        }
+
+        foreach ([trim($id), Tools::noHtml($id)] as $code) {
+            $existing = new $this->model();
+            if ($code !== $id && $existing->load($code)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
