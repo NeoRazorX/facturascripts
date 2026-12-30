@@ -136,7 +136,16 @@ class FormaPago extends ModelClass
      */
     public function getExpiration(string $date): string
     {
-        return Tools::date($date . ' +' . $this->plazovencimiento . ' ' . $this->tipovencimiento);
+        $expiration = Tools::date($date . ' +' . $this->plazovencimiento . ' ' . $this->tipovencimiento);
+        if (false === in_array($this->tipovencimiento, ['months', 'years'], true)) {
+            return $expiration;
+        }
+
+        // si el mes del vencimiento no tiene ese día (31 de enero + 1 mes), PHP salta al mes siguiente.
+        // En ese caso usamos el último día del mes que corresponde
+        return date('d', strtotime($expiration)) === date('d', strtotime($date)) ?
+            $expiration :
+            Tools::dateOperation($expiration, 'last day of previous month');
     }
 
     public function install(): string
