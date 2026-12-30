@@ -30,6 +30,7 @@ use FacturaScripts\Core\Model\Proveedor;
 use FacturaScripts\Core\Model\Stock;
 use FacturaScripts\Core\Model\Variante;
 use FacturaScripts\Core\Tools;
+use FacturaScripts\Core\Where;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use FacturaScripts\Test\Traits\RandomDataTrait;
@@ -55,8 +56,9 @@ final class PurchasesProductSearchTest extends TestCase
     {
         self::setDefaultSettings();
 
-        // la consulta del modal necesita la tabla de stocks
+        // The modal joins both tables even when there are no supplier references.
         new Stock();
+        new ProductoProveedor();
 
         // al borrar el producto se consultan sus imágenes, y la tabla no se puede crear dentro de una transacción
         new ProductoImagen();
@@ -100,6 +102,21 @@ final class PurchasesProductSearchTest extends TestCase
 
         $this->assertTrue($this->product->delete(), 'product-cant-delete');
         $this->assertTrue($attribute->delete(), 'attribute-cant-delete');
+    }
+
+    public function testProductFiltersApplyToTheModalQuery(): void
+    {
+        $modal = new class extends PurchasesModalHTML {
+            protected static function productFilters(): array
+            {
+                return [Where::eq('v.idvariante', -1)];
+            }
+        };
+
+        $row = 'data-reference="' . $this->product->referencia . '"';
+        $html = $this->findProducts($this->product->referencia);
+        $this->assertStringContainsString($row, $html);
+        $this->assertStringNotContainsString($row, $modal::renderProductList());
     }
 
     public function testFindByAttributeValue(): void
