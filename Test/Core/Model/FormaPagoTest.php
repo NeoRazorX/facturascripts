@@ -99,6 +99,34 @@ final class FormaPagoTest extends TestCase
         }
     }
 
+    public function testExpiration(): void
+    {
+        $cases = [
+            // el mes del vencimiento no tiene ese día: último día del mes
+            ['31-01-2027', 1, 'months', '28-02-2027'],
+            ['29-01-2027', 1, 'months', '28-02-2027'],
+            ['31-01-2028', 1, 'months', '29-02-2028'],
+            ['31-12-2026', 2, 'months', '28-02-2027'],
+            ['31-03-2027', 1, 'months', '30-04-2027'],
+            ['29-02-2028', 1, 'years', '28-02-2029'],
+            // el mes del vencimiento sí tiene ese día
+            ['15-01-2027', 1, 'months', '15-02-2027'],
+            ['28-02-2027', 1, 'months', '28-03-2027'],
+            ['31-12-2026', 1, 'months', '31-01-2027'],
+            ['31-01-2027', 0, 'months', '31-01-2027'],
+            ['29-02-2028', 4, 'years', '29-02-2032'],
+            // los días y las semanas no cambian
+            ['31-01-2027', 30, 'days', '02-03-2027'],
+            ['31-01-2027', 2, 'weeks', '14-02-2027'],
+        ];
+        foreach ($cases as [$date, $number, $type, $expected]) {
+            $payment = new FormaPago();
+            $payment->plazovencimiento = $number;
+            $payment->tipovencimiento = $type;
+            $this->assertEquals($expected, $payment->getExpiration($date), $date . ' + ' . $number . ' ' . $type);
+        }
+    }
+
     public function testSubaccountWithBankAccountUsesBank(): void
     {
         $exercise = $this->getRandomExercise();
