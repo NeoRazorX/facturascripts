@@ -20,6 +20,7 @@
 namespace FacturaScripts\Core\Model;
 
 use FacturaScripts\Core\Lib\Import\CSVImport;
+use FacturaScripts\Core\Lib\Import\DataFileRestorer;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
@@ -29,6 +30,21 @@ use FacturaScripts\Core\Where;
 class CodigoPostal extends ModelClass
 {
     use ModelTrait;
+
+    /** Motivo de descarte: la ciudad existe en su provincia, pero con otro identificador. */
+    public const DISCARD_DIFFERENT_ID = 'different-id';
+
+    /** Motivo de descarte: la fila no tiene número, o su país o su ciudad no son válidos. */
+    public const DISCARD_INVALID_ROW = 'invalid-row';
+
+    /** Motivo de descarte: la ciudad no existe en ninguna provincia. */
+    public const DISCARD_MISSING_CITY = 'missing-city';
+
+    /** Motivo de descarte: la provincia no existe. */
+    public const DISCARD_MISSING_PROVINCE = 'missing-province';
+
+    /** Motivo de descarte: solo hay ciudades con ese nombre en otras provincias. */
+    public const DISCARD_OTHER_PROVINCE = 'other-province';
 
     /** @var string Código del país al que pertenece el código postal. */
     public $codpais;
@@ -126,7 +142,10 @@ class CodigoPostal extends ModelClass
      * las ciudades no coinciden con los del archivo. Por ejemplo, una ciudad creada por el
      * usuario puede tener el identificador que el archivo asigna a una ciudad nueva.
      *
-     * @return array|null ['added' => int, 'discarded' => int], o null si no hay archivo de datos
+     * El detalle de los descartes viene en 'details', con un elemento por ciudad del archivo.
+     *
+     * @return array|null ['added' => int, 'discarded' => int, 'details' => array, 'error' => bool
+     * (la base de datos ha fallado y no se ha añadido nada)], o null si no hay archivo de datos. Ver explainDiscarded() para el formato de 'details'
      */
     public static function restoreFromDataFile(): ?array
     {
@@ -161,6 +180,7 @@ class CodigoPostal extends ModelClass
 
         $values = [];
         $discarded = 0;
+        $discardedCities = [];
         foreach (CSVImport::readFile($filePath)->data as $row) {
             $idciudad = (int)($row['idciudad'] ?? 0);
             $idprovincia = (int)($row['idprovincia'] ?? 0);
@@ -175,6 +195,16 @@ class CodigoPostal extends ModelClass
                 || false === static::isSameCityName($names[$idciudad], $fileNames[$idciudad])
             ) {
                 $discarded++;
+                $validRow = '' !== $number && isset($countries[$codpais]) && isset($fileNames[$idciudad]);
+                $key = $idprovincia . '|' . $idciudad . '|' . (int)$validRow;
+                $discardedCities[$key] ??= [
+                    'idciudad' => $idciudad,
+                    'idprovincia' => $idprovincia,
+                    'ciudad' => $fileNames[$idciudad] ?? '',
+                    'valid' => $validRow,
+                    'codes' => 0
+                ];
+                $discardedCities[$key]['codes']++;
                 continue;
             }
 
@@ -184,6 +214,8 @@ class CodigoPostal extends ModelClass
                 . ',' . self::db()->var2str($number)
                 . ',' . self::db()->var2str(Tools::dateTime()) . ')';
         }
+
+        $details = static::explainDiscarded(array_values($discardedCities), $names, $provinces);
 
         // insertamos por bloques, ignorando los que ya existen
         $columns = implode(',', array_map(function (string $name): string {
@@ -201,14 +233,14 @@ class CodigoPostal extends ModelClass
                 if ($newTransaction) {
                     self::db()->rollback();
                 }
-                return ['added' => 0, 'discarded' => $discarded + count($values)];
+                return ['added' => 0, 'discarded' => $discarded + count($values), 'details' => $details, 'error' => true];
             }
         }
         if ($newTransaction) {
             self::db()->commit();
         }
 
-        return ['added' => static::count() - $before, 'discarded' => $discarded];
+        return ['added' => static::count() - $before, 'discarded' => $discarded, 'details' => $details, 'error' => false];
     }
 
     public static function tableName(): string
@@ -240,11 +272,100 @@ class CodigoPostal extends ModelClass
     }
 
     /**
-     * Indica si el nombre de la ciudad instalada corresponde al del archivo de datos.
-     * Se admiten los cambios habituales entre versiones del archivo: mayúsculas, tildes,
-     * espacios, guiones o apóstrofos, el artículo o una parte de los nombres compuestos
-     * y bilingües (Palma de Mallorca y Palma, Elche y Elx/Elche) y variantes ortográficas
-     * próximas, con una o dos letras de diferencia (Benasal y Benassal).
+     * Averigua por qué se ha descartado cada ciudad del archivo de datos, buscándola por su
+     * nombre entre las ciudades instaladas: primero en su provincia y después en las demás.
+     *
+     * @param array $cities ciudades descartadas: idciudad, idprovincia, ciudad, valid y codes
+     * @param array $names nombre de cada ciudad instalada, por idciudad
+     * @param array $provinces idprovincia de cada ciudad instalada, por idciudad
+     *
+     * @return array lista de ['reason' => string (constante DISCARD_*), 'codes' => int (códigos postales
+     * descartados), 'idciudad' => int, 'ciudad' => string, 'provincia' => string (los tres, según el
+     * archivo), 'found' => array (ciudades instaladas encontradas: idciudad, ciudad y provincia)]
+     */
+    protected static function explainDiscarded(array $cities, array $names, array $provinces): array
+    {
+        if (empty($cities)) {
+            return [];
+        }
+
+        // nombre de las provincias instaladas y de las del archivo
+        $provinceNames = [];
+        foreach (self::db()->select('SELECT idprovincia, provincia FROM ' . Provincia::tableName()) as $row) {
+            $provinceNames[(int)$row['idprovincia']] = (string)Tools::fixHtml($row['provincia']);
+        }
+        $fileProvinces = [];
+        $provincesPath = CSVImport::getTableFilePath(Provincia::tableName());
+        if (false === empty($provincesPath)) {
+            foreach (CSVImport::readFile($provincesPath)->data as $row) {
+                $fileProvinces[(int)($row['idprovincia'] ?? 0)] = (string)($row['provincia'] ?? '');
+            }
+        }
+
+        // ciudades instaladas por provincia y por nombre, sin mayúsculas, tildes, espacios ni signos
+        $normalize = function (string $name): string {
+            return str_replace('-', '', Tools::slug((string)Tools::fixHtml($name)));
+        };
+        $byProvince = [];
+        $byName = [];
+        foreach ($names as $id => $name) {
+            $byProvince[$provinces[$id]][] = $id;
+            $byName[$normalize($name)][] = $id;
+        }
+
+        $details = [];
+        foreach ($cities as $city) {
+            $idprovincia = $city['idprovincia'];
+            $sameName = $city['valid'] ? $byName[$normalize($city['ciudad'])] ?? [] : [];
+            $found = array_filter($sameName, function (int $id) use ($provinces, $idprovincia): bool {
+                return $provinces[$id] === $idprovincia;
+            });
+
+            // si en su provincia no hay ninguna con el mismo nombre, buscamos nombres parecidos
+            if ($city['valid'] && empty($found)) {
+                $found = array_filter(
+                    $byProvince[$idprovincia] ?? [],
+                    function (int $id) use ($names, $city): bool {
+                        return static::isSameCityName($names[$id], $city['ciudad']);
+                    }
+                );
+            }
+
+            if (false === $city['valid']) {
+                $reason = self::DISCARD_INVALID_ROW;
+            } elseif (false === isset($provinceNames[$idprovincia])) {
+                $reason = self::DISCARD_MISSING_PROVINCE;
+            } elseif (false === empty($found)) {
+                $reason = self::DISCARD_DIFFERENT_ID;
+            } elseif (false === empty($sameName)) {
+                $reason = self::DISCARD_OTHER_PROVINCE;
+                $found = $sameName;
+            } else {
+                $reason = self::DISCARD_MISSING_CITY;
+            }
+
+            $details[] = [
+                'reason' => $reason,
+                'codes' => $city['codes'],
+                'idciudad' => $city['idciudad'],
+                'ciudad' => $city['ciudad'],
+                'provincia' => $fileProvinces[$idprovincia] ?? $provinceNames[$idprovincia] ?? '#' . $idprovincia,
+                'found' => array_values(array_map(function (int $id) use ($names, $provinces, $provinceNames): array {
+                    return [
+                        'idciudad' => $id,
+                        'ciudad' => (string)Tools::fixHtml($names[$id]),
+                        'provincia' => $provinceNames[$provinces[$id]] ?? '#' . $provinces[$id]
+                    ];
+                }, $found))
+            ];
+        }
+
+        return $details;
+    }
+
+    /**
+     * Indica si el nombre de la ciudad instalada corresponde al del archivo de datos,
+     * admitiendo los cambios habituales entre versiones. Ver DataFileRestorer::isSameName().
      *
      * @param string $installed nombre de la ciudad instalada
      * @param string $file nombre de la ciudad en el archivo de datos
@@ -253,35 +374,7 @@ class CodigoPostal extends ModelClass
      */
     protected static function isSameCityName(string $installed, string $file): bool
     {
-        $installed = Tools::slug((string)Tools::fixHtml($installed), ' ');
-        $file = Tools::slug((string)Tools::fixHtml($file), ' ');
-        if ('' === $installed || '' === $file) {
-            return false;
-        }
-
-        // iguales sin espacios ni signos
-        $joinedInstalled = str_replace(' ', '', $installed);
-        $joinedFile = str_replace(' ', '', $file);
-        if ($joinedInstalled === $joinedFile) {
-            return true;
-        }
-
-        // todas las palabras significativas de un nombre están en el otro
-        $significant = function (string $name): array {
-            return array_values(array_filter(explode(' ', $name), function (string $word): bool {
-                return strlen($word) >= 3;
-            }));
-        };
-        $wordsInstalled = $significant($installed);
-        $wordsFile = $significant($file);
-        $contained = empty(array_diff($wordsInstalled, $wordsFile)) || empty(array_diff($wordsFile, $wordsInstalled));
-        if ($contained && !empty($wordsInstalled) && !empty($wordsFile)) {
-            return true;
-        }
-
-        // variantes ortográficas próximas: una o dos letras de diferencia, según la longitud
-        $maxDistance = min(strlen($joinedInstalled), strlen($joinedFile)) >= 6 ? 2 : 1;
-        return levenshtein($joinedInstalled, $joinedFile) <= $maxDistance;
+        return DataFileRestorer::isSameName($installed, $file);
     }
 
     protected function saveUpdate(): bool

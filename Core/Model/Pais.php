@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2013-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2013-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -20,6 +20,7 @@
 namespace FacturaScripts\Core\Model;
 
 use FacturaScripts\Core\DataSrc\Paises;
+use FacturaScripts\Core\Lib\Import\DataFileRestorer;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
@@ -115,6 +116,17 @@ class Pais extends ModelClass
     public function primaryDescriptionColumn(): string
     {
         return 'nombre';
+    }
+
+    /**
+     * Añade los países del archivo de datos que todavía no existen, según su código. No modifica
+     * ni elimina los existentes. No se añaden los que tengan el código ISO de otro país.
+     *
+     * @return array|null ver DataFileRestorer::restore(); null si no hay archivo de datos
+     */
+    public static function restoreFromDataFile(): ?array
+    {
+        return DataFileRestorer::restore(new static(), 'nombre', 'codiso');
     }
 
     public static function tableName(): string

@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -19,6 +19,8 @@
 
 namespace FacturaScripts\Test\Core\Model;
 
+use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\Lib\Import\DataFileRestorer;
 use FacturaScripts\Core\Model\Provincia;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
@@ -29,11 +31,6 @@ final class ProvinciaTest extends TestCase
 {
     use LogErrorsTrait;
     use RandomDataTrait;
-
-    public function testDataInstalled(): void
-    {
-        $this->assertNotEmpty(Provincia::all(), 'state-data-not-installed-from-csv');
-    }
 
     public function testCreate(): void
     {
@@ -52,14 +49,6 @@ final class ProvinciaTest extends TestCase
         $this->assertTrue($country->delete());
     }
 
-    public function testCreateWithoutCountry(): void
-    {
-        $province = new Provincia();
-        $province->provincia = 'Test without country';
-        $province->codpais = 'XXX';
-        $this->assertFalse($province->save());
-    }
-
     public function testCreateHtml(): void
     {
         // creamos contenido con html
@@ -74,6 +63,19 @@ final class ProvinciaTest extends TestCase
 
         // eliminamos
         $this->assertTrue($province->delete());
+    }
+
+    public function testCreateWithoutCountry(): void
+    {
+        $province = new Provincia();
+        $province->provincia = 'Test without country';
+        $province->codpais = 'XXX';
+        $this->assertFalse($province->save());
+    }
+
+    public function testDataInstalled(): void
+    {
+        $this->assertNotEmpty(Provincia::all(), 'state-data-not-installed-from-csv');
     }
 
     public function testDeleteCountry(): void
@@ -93,6 +95,39 @@ final class ProvinciaTest extends TestCase
 
         // comprobamos que la provincia se ha eliminado
         $this->assertFalse($province->exists());
+    }
+
+    public function testRestoreFromDataFile(): void
+    {
+        if (Tools::settings('default', 'codpais') !== 'ESP') {
+            $this->markTestSkipped('Spain is not the default country.');
+        }
+
+        // dentro de una transacción, para no dejar datos
+        $db = new DataBase();
+        $db->beginTransaction();
+        $first = Provincia::restoreFromDataFile();
+
+        // la 1 falta, el identificador de la 2 lo usa otra y la 4 existe con otro identificador
+        $db->exec('DELETE FROM provincias WHERE idprovincia IN (1, 2, 4)');
+        $db->exec("INSERT INTO provincias (idprovincia, codpais, provincia) VALUES (2, 'ESP', 'Test Yolandia')");
+        $db->exec("INSERT INTO provincias (idprovincia, codpais, provincia) VALUES (999999, 'ESP', 'Almería')");
+        $second = Provincia::restoreFromDataFile();
+        $restored = $db->select('SELECT * FROM provincias WHERE idprovincia = 1');
+        $db->rollback();
+        (new Provincia())->clearCache();
+
+        $this->assertSame([], $first['details'], 'provinces-discarded');
+        $this->assertFalse($second['error']);
+        $this->assertSame(1, $second['added']);
+        $this->assertCount(1, $restored);
+        $this->assertSame(2, $second['discarded']);
+
+        $details = array_column($second['details'], null, 'id');
+        $this->assertSame(DataFileRestorer::DISCARD_ID_IN_USE, $details['2']['reason']);
+        $this->assertSame('Test Yolandia', $details['2']['found'][0]['name']);
+        $this->assertSame(DataFileRestorer::DISCARD_DUPLICATED, $details['4']['reason']);
+        $this->assertSame('999999', $details['4']['found'][0]['id']);
     }
 
     protected function tearDown(): void

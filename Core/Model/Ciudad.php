@@ -19,6 +19,8 @@
 
 namespace FacturaScripts\Core\Model;
 
+use FacturaScripts\Core\Lib\Import\CSVImport;
+use FacturaScripts\Core\Lib\Import\DataFileRestorer;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
@@ -38,14 +40,14 @@ class Ciudad extends ModelClass
     /** @var string Nombre alternativo o alias de la ciudad. */
     public $alias;
 
-    /** @var string Fecha y hora de creación de la ciudad. */
-    public $creation_date;
-
     /** @var string Nombre de la ciudad. */
     public $ciudad;
 
     /** @var string Código geográfico identificativo de la ciudad. */
     public $codeid;
+
+    /** @var string Fecha y hora de creación de la ciudad. */
+    public $creation_date;
 
     /** @var int Identificador único de la ciudad. */
     public $idciudad;
@@ -123,6 +125,51 @@ class Ciudad extends ModelClass
     public static function primaryColumn(): string
     {
         return 'idciudad';
+    }
+
+    /**
+     * Añade las ciudades del archivo de datos del país predeterminado que todavía no existen,
+     * según su identificador o, si el archivo no lo trae, según su nombre y su provincia. No
+     * modifica ni elimina las existentes. No se añaden aquellas cuya provincia no existe o no es la
+     * misma que en el archivo de provincias, cuyo identificador usa otra ciudad, que ya existen con
+     * otro identificador o cuyo nombre se parece al de otra de su provincia que no está en el archivo.
+     *
+     * @return array|null ver DataFileRestorer::restore(); null si no hay archivo de datos
+     */
+    public static function restoreFromDataFile(): ?array
+    {
+        // provincias del archivo de datos
+        $fileProvinces = [];
+        $fileCountries = [];
+        $provincesPath = CSVImport::getTableFilePath(Provincia::tableName());
+        if (false === empty($provincesPath)) {
+            foreach (CSVImport::readFile($provincesPath)->data as $row) {
+                $fileProvinces[$row['idprovincia'] ?? ''] = (string)($row['provincia'] ?? '');
+                $fileCountries[$row['idprovincia'] ?? ''] = (string)($row['codpais'] ?? '');
+            }
+        }
+
+        // solo son válidas las provincias instaladas que coinciden con las del archivo
+        $provinces = [];
+        foreach (Provincia::all() as $province) {
+            $id = $province->idprovincia;
+            if (
+                isset($fileProvinces[$id])
+                && $fileCountries[$id] === $province->codpais
+                && DataFileRestorer::isSameName((string)$province->provincia, $fileProvinces[$id])
+            ) {
+                $provinces[$id] = (string)$province->provincia;
+            }
+        }
+
+        return DataFileRestorer::restore(
+            new static(),
+            'ciudad',
+            'ciudad',
+            'idprovincia',
+            $provinces,
+            $fileProvinces
+        );
     }
 
     public static function tableName(): string

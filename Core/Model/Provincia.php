@@ -22,6 +22,7 @@ namespace FacturaScripts\Core\Model;
 
 use FacturaScripts\Core\DataSrc\Paises;
 use FacturaScripts\Core\DataSrc\Provincias;
+use FacturaScripts\Core\Lib\Import\DataFileRestorer;
 use FacturaScripts\Core\Session;
 use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
@@ -109,6 +110,23 @@ class Provincia extends ModelClass
     public static function primaryColumn(): string
     {
         return 'idprovincia';
+    }
+
+    /**
+     * Añade las provincias del archivo de datos del país predeterminado que todavía no existen,
+     * según su identificador. No modifica ni elimina las existentes. No se añaden aquellas cuyo
+     * país no existe, cuyo identificador usa otra provincia o que ya existen con otro identificador.
+     *
+     * @return array|null ver DataFileRestorer::restore(); null si no hay archivo de datos
+     */
+    public static function restoreFromDataFile(): ?array
+    {
+        $countries = [];
+        foreach (Pais::all() as $country) {
+            $countries[$country->codpais] = (string)$country->nombre;
+        }
+
+        return DataFileRestorer::restore(new static(), 'provincia', 'provincia', 'codpais', $countries);
     }
 
     public static function tableName(): string
