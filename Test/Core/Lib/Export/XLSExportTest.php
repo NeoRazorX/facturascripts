@@ -21,11 +21,36 @@ namespace FacturaScripts\Test\Core\Lib\Export;
 
 use FacturaScripts\Core\Lib\Export\XLSExport;
 use FacturaScripts\Core\Lib\Widget\ColumnItem;
+use FacturaScripts\Core\Model\FacturaCliente;
 use PHPUnit\Framework\TestCase;
 use ZipArchive;
 
 final class XLSExportTest extends TestCase
 {
+    public function testUnnumberedBusinessDocumentUsesDefaultSheetName(): void
+    {
+        $invoice = new FacturaCliente();
+        $invoice->codigo = null;
+
+        $export = new XLSExport();
+        $export->newDoc('test', 0, 'es_ES');
+        $this->assertFalse($export->addBusinessDocPage($invoice));
+
+        $path = tempnam(sys_get_temp_dir(), 'fs-xls-export-');
+        try {
+            file_put_contents($path, $export->getDoc());
+            $zip = new ZipArchive();
+            $this->assertTrue($zip->open($path));
+            $workbook = $zip->getFromName('xl/workbook.xml');
+            $zip->close();
+        } finally {
+            unlink($path);
+        }
+
+        $this->assertIsString($workbook);
+        $this->assertMatchesRegularExpression('/<sheet\b[^>]* name="sheet\d+"/', $workbook);
+    }
+
     public function testAddModelPageWritesProcessableCells(): void
     {
         $model = (object)['total' => 1234.56, 'fecha' => '28-07-2026'];

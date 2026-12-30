@@ -82,6 +82,22 @@ final class OwnerDataActionsTest extends TestCase
         self::setDefaultSettings();
     }
 
+    public function testMissingDocumentIsNotExported(): void
+    {
+        foreach ([EditFacturaCliente::class, EditFacturaProveedor::class] as $controllerClass) {
+            foreach (['XLS', 'PDF'] as $option) {
+                foreach ([['code' => '999999999'], []] as $code) {
+                    $label = $controllerClass . ' ' . $option . ' ' . json_encode($code);
+                    MiniLog::clear();
+                    $response = $this->runController($controllerClass, $code + ['action' => 'export', 'option' => $option], [], false);
+                    $this->assertSame('', $response->getContent(), $label);
+                    $this->assertContains('record-not-found', array_column(MiniLog::read('', ['warning']), 'original'), $label);
+                    MiniLog::clear();
+                }
+            }
+        }
+    }
+
     public function testCustomerOfAnotherAgentIsDenied(): void
     {
         $code = $this->otherCustomer->codcliente;

@@ -75,7 +75,7 @@ class XLSExport extends ExportBase
         // modelo
         $headers = $this->getModelHeaders($model);
         $rows = $this->getCursorRawData([$model]);
-        $this->writer->writeSheet($rows, $this->getSheetName($model->primaryDescription()), $this->escapeSpreadsheetFormulaHeaders($headers));
+        $this->writer->writeSheet($rows, $this->getSheetName((string)$model->primaryDescription()), $this->escapeSpreadsheetFormulaHeaders($headers));
 
         // no continuamos con la exportación del resto de pestañas
         return false;
