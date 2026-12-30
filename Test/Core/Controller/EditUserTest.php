@@ -22,6 +22,7 @@ namespace FacturaScripts\Test\Core\Controller;
 use FacturaScripts\Core\Base\ControllerPermissions;
 use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Controller\EditUser;
+use FacturaScripts\Core\KernelException;
 use FacturaScripts\Core\Request;
 use FacturaScripts\Core\Response;
 use FacturaScripts\Dinamic\Model\User;
@@ -76,6 +77,40 @@ final class EditUserTest extends TestCase
             $victim->load($victim->nick);
             $this->assertTrue($victim->two_factor_enabled);
             $this->assertSame('ABCDEFGHIJKLMNOP', $victim->two_factor_secret_key);
+        } finally {
+            $this->deleteUser($victim->nick);
+            $this->deleteUser($user->nick);
+        }
+    }
+
+    public function testUserCannotViewAnotherUser(): void
+    {
+        $user = $this->getRandomUser();
+        $victim = $this->getRandomUser();
+        $this->assertTrue($user->save());
+        $this->assertTrue($victim->save());
+
+        try {
+            // el registro se puede indicar en code o en nick, y no siempre coinciden
+            $requests = [
+                [['code' => $victim->nick], []],
+                [[], ['nick' => $victim->nick]],
+                [[], ['nick' => $victim->nick, 'code' => $user->nick]],
+                [['code' => $victim->nick], ['nick' => $user->nick, 'code' => $user->nick]],
+            ];
+            foreach ($requests as [$query, $request]) {
+                $denied = false;
+                try {
+                    $this->runController($user, $query, $request);
+                } catch (KernelException $exception) {
+                    $denied = true;
+                }
+                $this->assertTrue($denied, json_encode([array_keys($query), array_keys($request)]));
+            }
+
+            // su propio perfil sí
+            $controller = $this->runController($user, ['code' => $user->nick], []);
+            $this->assertSame($user->nick, $controller->tab('EditUser')->model->nick);
         } finally {
             $this->deleteUser($victim->nick);
             $this->deleteUser($user->nick);

@@ -212,6 +212,20 @@ class Installer implements ControllerInterface
         return true;
     }
 
+    /**
+     * Devuelve la ruta de la instalación. Se escribe en .htaccess, así que no admitimos saltos
+     * de línea, espacios, comillas ni etiquetas: permitirían añadir directivas de Apache.
+     */
+    private function getRoute(): string
+    {
+        $route = $this->request->input('fs_route');
+        if (is_string($route) && preg_match('#^(/[A-Za-z0-9_.~%/-]*)?$#D', $route)) {
+            return $route;
+        }
+
+        return $this->getUri();
+    }
+
     private function getUri(): string
     {
         $uri = $this->request->getBasePath();
@@ -238,7 +252,7 @@ class Installer implements ControllerInterface
         $contentFile = file_get_contents($samplePath);
 
         // reemplazamos la ruta de la instalación
-        $route = $this->request->input('fs_route', $this->getUri());
+        $route = $this->getRoute();
         if (!empty($route)) {
             $contentFile = str_replace('RewriteBase /', 'RewriteBase ' . $route, $contentFile);
         }
@@ -261,7 +275,7 @@ class Installer implements ControllerInterface
     {
         $config = "<?php\n";
         $config .= $this->configLineInt('FS_COOKIES_EXPIRE', $this->request->input('fs_cookie_expire', 31536000));
-        $config .= $this->configLineString('FS_ROUTE', $this->request->input('fs_route', $this->getUri()));
+        $config .= $this->configLineString('FS_ROUTE', $this->getRoute());
         $config .= $this->configLineString('FS_DB_TYPE', $this->db_type);
         $config .= $this->configLineString('FS_DB_HOST', $this->db_host);
         $config .= $this->configLineInt('FS_DB_PORT', $this->db_port);

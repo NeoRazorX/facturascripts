@@ -228,6 +228,24 @@ final class ApiProductoImagenTest extends TestCase
         $this->assertEmpty(glob(FS_FOLDER . '/MyFiles/' . date('Y/m') . '/*_' . pathinfo($image, PATHINFO_FILENAME) . '*'));
     }
 
+    public function testSortOnlyAcceptsModelColumns(): void
+    {
+        $badSorts = [
+            ["COALESCE(NULL,'\\')" => 'ASC', "COALESCE(NULL,'), (SELECT 1) #')" => 'ASC'],
+            ['LOWER(id)' => 'ASC'],
+            ['no_existe' => 'ASC'],
+            ['id' => 'ASC, 1'],
+            ['id' => ['ASC']],
+        ];
+        foreach ($badSorts as $sort) {
+            $this->assertEquals(Response::HTTP_BAD_REQUEST, $this->callList($sort), json_encode($sort));
+        }
+
+        foreach ([[], ['id' => 'ASC'], ['id' => 'desc'], ['integer:id' => 'DESC']] as $sort) {
+            $this->assertEquals(Response::HTTP_OK, $this->callList($sort), json_encode($sort));
+        }
+    }
+
     protected function tearDown(): void
     {
         foreach ($this->created as $path) {
@@ -294,6 +312,22 @@ final class ApiProductoImagenTest extends TestCase
         $_SERVER['REQUEST_METHOD'] = 'GET';
 
         return $result;
+    }
+
+    private function callList(array $sort): int
+    {
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_GET = ['sort' => $sort, 'limit' => 1];
+        try {
+            $controller = new ApiProductoImagen('ApiProductoImagen', '/api/3/productoimagenes');
+            return Closure::bind(function (): int {
+                $this->response->disableSend(true);
+                $this->runResource();
+                return $this->response->getHttpCode();
+            }, $controller, ApiProductoImagen::class)();
+        } finally {
+            $_GET = [];
+        }
     }
 
     private function callPost(array $values, array $files): array

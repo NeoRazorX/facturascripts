@@ -21,10 +21,12 @@ namespace FacturaScripts\Test\Core\Controller;
 
 use FacturaScripts\Core\Base\MiniLog;
 use FacturaScripts\Core\Controller\Installer;
+use FacturaScripts\Core\Request;
 use FacturaScripts\Core\Tools;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use ReflectionMethod;
+use ReflectionProperty;
 
 final class InstallerTest extends TestCase
 {
@@ -68,6 +70,30 @@ final class InstallerTest extends TestCase
         $strings = array_filter($tokens, fn($token) => is_array($token) && $token[0] === T_CONSTANT_ENCAPSED_STRING);
         $this->assertCount(2, $strings);
         $this->assertSame("'a\\\\\\');phpinfo();//'", array_values($strings)[1][1]);
+    }
+
+    public function testRouteCantInjectDirectives(): void
+    {
+        $uri = $_SERVER['REQUEST_URI'] ?? null;
+        $_SERVER['REQUEST_URI'] = '/uri/';
+        try {
+            // rutas correctas
+            foreach (['', '/', '/facturascripts', '/a-b_c/d.e'] as $route) {
+                $this->assertSame($route, $this->route($route));
+            }
+
+            // si no es válida, usamos la de la petición
+            $badRoutes = ["/\nphp_value auto_prepend_file .htaccess", "/a\n", "/a\r", '/a b', '/<?php', '/"', "/'", 'a'];
+            foreach ($badRoutes as $route) {
+                $this->assertSame('/uri', $this->route($route), json_encode($route));
+            }
+        } finally {
+            if (null === $uri) {
+                unset($_SERVER['REQUEST_URI']);
+            } else {
+                $_SERVER['REQUEST_URI'] = $uri;
+            }
+        }
     }
 
     public function testMysqlInvalidDatabaseName(): void
@@ -131,6 +157,16 @@ final class InstallerTest extends TestCase
     private function configLine(string $method, string $name, $value): string
     {
         return $this->invoke($method, [$name, $value]);
+    }
+
+    private function route(string $route): string
+    {
+        $installer = (new ReflectionClass(Installer::class))->newInstanceWithoutConstructor();
+        $property = new ReflectionProperty(Installer::class, 'request');
+        $property->setValue($installer, new Request(['request' => ['fs_route' => $route]]));
+
+        $method = new ReflectionMethod(Installer::class, 'getRoute');
+        return $method->invoke($installer);
     }
 
     private function invoke(string $method, array $args)

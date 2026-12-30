@@ -55,13 +55,10 @@ class EditUser extends EditController
         return $data;
     }
 
-    private function allowUpdate(): bool
+    private function allowUpdate(User $user): bool
     {
-        // precargamos los datos del usuario
-        $user = new User();
-        $code = $this->request->queryOrInput('code');
-        if (false === $user->load($code)) {
-            // usuario no encontrado, puede ser un usuario nuevo, así que solo admin puede crearlo
+        // usuario no encontrado, puede ser un usuario nuevo, así que solo admin puede crearlo
+        if (false === $user->exists()) {
             return $this->user->admin;
         }
 
@@ -304,8 +301,9 @@ class EditUser extends EditController
             case 'EditUser':
                 parent::loadData($viewName, $view);
 
-                // si no puede, interrumpimos la petición para que ninguna acción posterior muestre el usuario
-                if (false === $this->allowUpdate()) {
+                // comprobamos el usuario cargado, que puede no ser el de code. Si no puede, interrumpimos
+                // la petición para que ninguna acción posterior muestre el usuario
+                if (false === $this->allowUpdate($view->model)) {
                     throw new KernelException('AccessDenied', Tools::trans('access-denied'));
                 }
 

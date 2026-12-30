@@ -268,6 +268,30 @@ class ApiProductoImagen extends ApiController
         }
     }
 
+    /**
+     * Devuelve los campos de sort[] que no se admiten: solo valen las columnas del modelo,
+     * con los prefijos integer:, lower: o upper:, y las direcciones ASC y DESC.
+     *
+     * @param array $order
+     *
+     * @return string[]
+     */
+    private function getBadSortFields(array $order): array
+    {
+        $columns = array_keys($this->model->getModelFields());
+
+        $bad = [];
+        foreach ($order as $key => $value) {
+            $column = preg_replace('/^(integer|lower|upper):/', '', (string)$key);
+            $direction = is_string($value) ? strtoupper($value) : '';
+            if (false === in_array($column, $columns, true) || false === in_array($direction, ['ASC', 'DESC'], true)) {
+                $bad[] = $key;
+            }
+        }
+
+        return $bad;
+    }
+
     private function getSaveErrorMessage(): string
     {
         $message = Tools::lang()->trans('record-save-error');
@@ -381,6 +405,13 @@ class ApiProductoImagen extends ApiController
         $badOperations = array_keys(array_filter($operation, fn($value) => false === Where::isValidOperation($value)));
         if (!empty($badOperations)) {
             $this->setError('api: operation not allowed: ' . implode(', ', $badOperations));
+            return;
+        }
+
+        // el campo de cada orden también llega al SQL: solo aceptamos columnas del modelo
+        $badSort = $this->getBadSortFields($order);
+        if (!empty($badSort)) {
+            $this->setError('api: fields not allowed: ' . implode(', ', $badSort));
             return;
         }
 

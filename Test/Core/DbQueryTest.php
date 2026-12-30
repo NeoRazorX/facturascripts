@@ -319,6 +319,18 @@ final class DbQueryTest extends TestCase
         $expected12 = 'SELECT * FROM ' . $this->db()->escapeColumn('series')
             . ' ORDER BY ' . $this->db()->escapeColumn('SUBSTRING(descripcion, 1, 10)') . ' ASC';
         $this->assertEquals($expected12, $query12->sql());
+
+        // Test 13: COALESCE con un literal
+        $query13 = DbQuery::table('series')->orderBy("COALESCE(descripcion, 'a-b')");
+        $this->assertStringEndsWith(" ORDER BY COALESCE(descripcion, 'a-b') ASC", $query13->sql());
+
+        // Test 14: la barra invertida escaparía la comilla de cierre en MySQL - NO debe permitirse
+        $field14 = "COALESCE(NULL,'\\')";
+        $query14 = DbQuery::table('series')->orderBy($field14);
+        $this->assertStringEndsWith(
+            ' ORDER BY ' . $this->db()->escapeColumn($field14) . ' ASC',
+            $query14->sql()
+        );
     }
 
     public function testOrderByRandom(): void
