@@ -20,9 +20,14 @@
 namespace FacturaScripts\Core\Lib;
 
 use FacturaScripts\Core\Base\DataBase;
+use FacturaScripts\Core\DataSrc\Divisas;
+use FacturaScripts\Core\Tools;
 
 /**
  * Devuelve el riesgo actual de un cliente.
+ *
+ * Los importes se devuelven en la divisa de la empresa. Los de documentos en otra divisa se
+ * convierten con la tasa de cada documento (ver companyAmountSql()).
  *
  * @author Jose Antonio Cuello Principal    <yopli2000@gmail.com>
  * @author Carlos García Gómez              <carlos@facturascripts.com>
@@ -33,7 +38,7 @@ class CustomerRiskTools
     private static $dataBase;
 
     /**
-     * Devuelve el riesgo actual de un cliente.
+     * Devuelve el riesgo actual de un cliente, redondeado a los decimales configurados.
      *
      * @param string $codcliente
      * @param ?int $idempresa
@@ -42,9 +47,11 @@ class CustomerRiskTools
      */
     public static function getCurrent(string $codcliente, ?int $idempresa = null): float
     {
-        return static::getInvoicesRisk($codcliente, $idempresa) +
+        return Tools::round(
+            static::getInvoicesRisk($codcliente, $idempresa) +
             static::getDeliveryNotesRisk($codcliente, $idempresa) +
-            static::getOrdersRisk($codcliente, $idempresa);
+            static::getOrdersRisk($codcliente, $idempresa)
+        );
     }
 
     /**
@@ -62,7 +69,7 @@ class CustomerRiskTools
             return 0.0;
         }
 
-        $sql = "SELECT SUM(total) AS total FROM albaranescli"
+        $sql = "SELECT SUM(" . static::companyAmountSql('total', 'albaranescli') . ") AS total FROM albaranescli"
             . " WHERE codcliente = " . static::database()->var2str($codcliente)
             . " AND editable = true";
         if (null !== $idempresa) {
@@ -100,19 +107,16 @@ class CustomerRiskTools
             return 0.0;
         }
 
-        $sqlInvoices = "SELECT idfactura FROM facturascli"
-            . " WHERE codcliente = " . static::database()->var2str($codcliente)
-            . " AND pagada = false";
+        // los recibos no guardan la tasa de conversión, así que usamos la divisa y la tasa de su factura
+        $sqlReceipt = "SELECT SUM(" . static::companyAmountSql('recibospagoscli.importe', 'facturascli') . ") AS total"
+            . " FROM recibospagoscli INNER JOIN facturascli ON facturascli.idfactura = recibospagoscli.idfactura"
+            . " WHERE recibospagoscli.codcliente = " . static::database()->var2str($codcliente)
+            . " AND recibospagoscli.pagado = true"
+            . " AND facturascli.codcliente = " . static::database()->var2str($codcliente)
+            . " AND facturascli.pagada = false";
         if (null !== $idempresa) {
-            $sqlInvoices .= " AND idempresa = " . static::database()->var2str($idempresa);
-        }
-
-        $sqlReceipt = "SELECT SUM(importe) AS total FROM recibospagoscli"
-            . " WHERE codcliente = " . static::database()->var2str($codcliente)
-            . " AND idfactura in (" . $sqlInvoices . ")"
-            . " AND pagado = true";
-        if (null !== $idempresa) {
-            $sqlReceipt .= " AND idempresa = " . static::database()->var2str($idempresa);
+            $sqlReceipt .= " AND recibospagoscli.idempresa = " . static::database()->var2str($idempresa)
+                . " AND facturascli.idempresa = " . static::database()->var2str($idempresa);
         }
 
         foreach (static::dataBase()->select($sqlReceipt) as $item) {
@@ -132,7 +136,7 @@ class CustomerRiskTools
      */
     protected static function getUnpaidInvoices(string $codcliente, ?int $idempresa = null): float
     {
-        $sql = "SELECT SUM(total) AS total FROM facturascli"
+        $sql = "SELECT SUM(" . static::companyAmountSql('total', 'facturascli') . ") AS total FROM facturascli"
             . " WHERE codcliente = " . static::database()->var2str($codcliente)
             . " AND pagada = false";
         if (null !== $idempresa) {
@@ -161,7 +165,7 @@ class CustomerRiskTools
             return 0.0;
         }
 
-        $sql = "SELECT SUM(total) AS total FROM pedidoscli"
+        $sql = "SELECT SUM(" . static::companyAmountSql('total', 'pedidoscli') . ") AS total FROM pedidoscli"
             . " WHERE codcliente = " . static::database()->var2str($codcliente)
             . " AND editable = true";
         if (null !== $idempresa) {
@@ -173,6 +177,29 @@ class CustomerRiskTools
         }
 
         return 0.0;
+    }
+
+    /**
+     * Devuelve la expresión SQL que convierte un importe a la divisa de la empresa.
+     * Las tasas son respecto al euro, así que se divide entre la tasa del documento y se multiplica
+     * por la de la divisa de la empresa (1 si es el euro).
+     *
+     * No se convierte si el documento está en la divisa de la empresa o su tasa está vacía, es 0 o negativa.
+     *
+     * @param string $amount columna con el importe
+     * @param string $table tabla del documento, de donde se toman la divisa y la tasa
+     *
+     * @return string
+     */
+    protected static function companyAmountSql(string $amount, string $table): string
+    {
+        $company = Divisas::default();
+        $companyRate = $company->tasaconv > 0 ? (float)$company->tasaconv : 1.0;
+
+        return "CASE WHEN " . $table . ".coddivisa <> " . static::database()->var2str($company->coddivisa)
+            . " AND " . $table . ".tasaconv > 0"
+            . " THEN " . $amount . " * " . $companyRate . " / " . $table . ".tasaconv"
+            . " ELSE " . $amount . " END";
     }
 
     protected static function database(): DataBase
