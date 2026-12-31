@@ -23,6 +23,9 @@
 {% block fullBody %}
     <body>
     {{ GoogleTagManager.body() }}
+    {% for includeView in getIncludeViews('MenuTemplate', 'BodyFirst') %}
+        {% include includeView['path'] %}
+    {% endfor %}
     {% block navbar %}
         {{ parent() }}
     {% endblock %}
