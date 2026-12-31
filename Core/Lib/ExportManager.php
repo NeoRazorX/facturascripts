@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2017-2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2017-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -188,20 +188,6 @@ class ExportManager
     }
 
     /**
-     * Adds a new tool.
-     *
-     * @param string $key
-     * @param string $link
-     * @param string $description
-     * @param string $icon
-     */
-    public static function addTool($key, $link, $description, $icon): void
-    {
-        static::init();
-        static::$tools[$key] = ['link' => $link, 'description' => $description, 'icon' => $icon];
-    }
-
-    /**
      * Adds a new page with the table data.
      *
      * @param array $headers
@@ -220,6 +206,20 @@ class ExportManager
         }
 
         return !empty(static::$engine) && static::$engine->addTablePage($fixedHeaders, $rows, $options, $title);
+    }
+
+    /**
+     * Adds a new tool.
+     *
+     * @param string $key
+     * @param string $link
+     * @param string $description
+     * @param string $icon
+     */
+    public static function addTool($key, $link, $description, $icon): void
+    {
+        static::init();
+        static::$tools[$key] = ['link' => $link, 'description' => $description, 'icon' => $icon];
     }
 
     /**
@@ -295,6 +295,18 @@ class ExportManager
     public static function options(): array
     {
         return static::$options;
+    }
+
+    /**
+     * Guarda el documento generado en un archivo.
+     *
+     * @param string $filePath Ruta completa del archivo, con su extensión.
+     *
+     * @return bool `true` si el archivo se ha guardado correctamente.
+     */
+    public function save(string $filePath): bool
+    {
+        return !empty(static::$engine) && static::$engine->save($filePath);
     }
 
     public function setCompany(int $idempresa): void

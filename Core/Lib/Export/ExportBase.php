@@ -86,6 +86,52 @@ abstract class ExportBase
     abstract public function show(Response &$response);
 
     /**
+     * Guarda el documento en un archivo. Si la carpeta no existe, la crea, y si el
+     * archivo ya existe, lo sobrescribe. No crea el archivo si el documento está vacío.
+     *
+     * @param string $filePath Ruta completa del archivo, con su extensión.
+     *
+     * @return bool `true` si el archivo se ha guardado correctamente.
+     */
+    public function save(string $filePath): bool
+    {
+        if ($filePath === '') {
+            return false;
+        }
+
+        // algunos formatos (por ejemplo, los tickets) no generan ningún documento
+        $content = (string)$this->getDoc();
+        if ($content === '') {
+            return false;
+        }
+
+        // silenciamos los avisos de PHP porque el error se comunica con el valor devuelto
+        return @Tools::folderCheckOrCreate(dirname($filePath))
+            && @file_put_contents($filePath, $content) === strlen($content);
+    }
+
+    protected function escapeSpreadsheetFormula(string $value): string
+    {
+        // un string puramente numérico no puede ser una fórmula
+        if ($value === '' || is_numeric($value)) {
+            return $value;
+        }
+
+        return in_array($value[0], self::SPREADSHEET_FORMULA_TRIGGERS, true) ? "'" . $value : $value;
+    }
+
+    protected function escapeSpreadsheetFormulaRow(array $row): array
+    {
+        foreach ($row as $key => $value) {
+            if (is_string($value)) {
+                $row[$key] = $this->escapeSpreadsheetFormula($value);
+            }
+        }
+
+        return $row;
+    }
+
+    /**
      * @param array $columns
      *
      * @return array
@@ -256,44 +302,6 @@ abstract class ExportBase
     }
 
     /**
-     * Normaliza una fecha/hora al formato ISO indicado, procesable en hojas de cálculo.
-     *
-     * @param string $format
-     * @param mixed $value
-     *
-     * @return string|null
-     */
-    private function normalizeDate(string $format, $value): ?string
-    {
-        if (empty($value)) {
-            return null;
-        }
-
-        return is_numeric($value) ? date($format, (int)$value) : date($format, strtotime((string)$value));
-    }
-
-    protected function escapeSpreadsheetFormula(string $value): string
-    {
-        // un string puramente numérico no puede ser una fórmula
-        if ($value === '' || is_numeric($value)) {
-            return $value;
-        }
-
-        return in_array($value[0], self::SPREADSHEET_FORMULA_TRIGGERS, true) ? "'" . $value : $value;
-    }
-
-    protected function escapeSpreadsheetFormulaRow(array $row): array
-    {
-        foreach ($row as $key => $value) {
-            if (is_string($value)) {
-                $row[$key] = $this->escapeSpreadsheetFormula($value);
-            }
-        }
-
-        return $row;
-    }
-
-    /**
      * @param BusinessDocument $model
      *
      * @return FormatoDocumento
@@ -331,6 +339,14 @@ abstract class ExportBase
         }
 
         return $best ?? $documentFormat;
+    }
+
+    /**
+     * @return string
+     */
+    protected function getFileName(): string
+    {
+        return empty($this->fileName) ? 'file_' . mt_rand(1, 9999) : $this->fileName;
     }
 
     /**
@@ -381,11 +397,20 @@ abstract class ExportBase
     }
 
     /**
-     * @return string
+     * Normaliza una fecha/hora al formato ISO indicado, procesable en hojas de cálculo.
+     *
+     * @param string $format
+     * @param mixed $value
+     *
+     * @return string|null
      */
-    protected function getFileName(): string
+    private function normalizeDate(string $format, $value): ?string
     {
-        return empty($this->fileName) ? 'file_' . mt_rand(1, 9999) : $this->fileName;
+        if (empty($value)) {
+            return null;
+        }
+
+        return is_numeric($value) ? date($format, (int)$value) : date($format, strtotime((string)$value));
     }
 
     /**
