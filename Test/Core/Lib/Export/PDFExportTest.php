@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Test\Core\Lib\Export;
 
+use Closure;
 use FacturaScripts\Core\Lib\Export\PDFExport;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
@@ -61,6 +62,43 @@ final class PDFExportTest extends TestCase
         $export->newDoc('test', 0, 'es_ES');
         $export->addBusinessDocPage($invoice);
         $this->assertStringStartsWith('%PDF', $export->getDoc());
+
+        // eliminamos
+        $this->assertTrue($invoice->delete());
+        $this->assertTrue($invoice->getSubject()->delete());
+    }
+
+    public function testPipesAddColumnsAndText(): void
+    {
+        // dos extensiones para cada pipe, como si fueran de dos plugins distintos
+        PDFExport::addExtension($this->getColumnsExtension('uno'));
+        PDFExport::addExtension($this->getColumnsExtension('dos'));
+
+        $invoice = $this->getRandomCustomerInvoice();
+
+        try {
+            $export = new class extends PDFExport {
+                public function getRawDoc(): string
+                {
+                    return $this->pdf->ezOutput(true);
+                }
+            };
+            $export->newDoc('test', 0, 'es_ES');
+            $export->addBusinessDocPage($invoice);
+            $raw = $export->getRawDoc();
+        } finally {
+            foreach (['businessDocLineHeaders', 'businessDocLineRow', 'businessDocTotals'] as $name) {
+                PDFExport::removeExtension($name);
+            }
+        }
+
+        // se aplican las dos, no solo la primera
+        foreach (['uno', 'dos'] as $key) {
+            $this->assertStringContainsString('head-' . $key, $raw);
+            $this->assertStringContainsString('cell-' . $key, $raw);
+            $this->assertStringContainsString('total-' . $key, $raw);
+            $this->assertStringContainsString('value-' . $key, $raw);
+        }
 
         // eliminamos
         $this->assertTrue($invoice->delete());
@@ -124,6 +162,52 @@ final class PDFExportTest extends TestCase
         // eliminamos
         $this->assertTrue($invoice->delete());
         $this->assertTrue($invoice->getSubject()->delete());
+    }
+
+    /**
+     * Devuelve una extensión que añade una columna a las líneas y otra a los totales.
+     *
+     * @param string $key
+     *
+     * @return object
+     */
+    private function getColumnsExtension(string $key): object
+    {
+        return new class ($key) {
+            /** @var string */
+            private $key;
+
+            public function __construct(string $key)
+            {
+                $this->key = $key;
+            }
+
+            public function businessDocLineHeaders(): Closure
+            {
+                $key = $this->key;
+                return function ($headers) use ($key) {
+                    $headers[$key] = ['type' => 'text', 'title' => 'head-' . $key];
+                };
+            }
+
+            public function businessDocLineRow(): Closure
+            {
+                $key = $this->key;
+                return function ($row, $line, $model) use ($key) {
+                    $row[$key] = 'cell-' . $key;
+                };
+            }
+
+            public function businessDocTotals(): Closure
+            {
+                $key = $this->key;
+                return function ($headers, $row, $cols, $model) use ($key) {
+                    $headers[$key] = 'total-' . $key;
+                    $row[$key] = 'value-' . $key;
+                    $cols[$key] = ['justification' => 'right'];
+                };
+            }
+        };
     }
 
     protected function tearDown(): void

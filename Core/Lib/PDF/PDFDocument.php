@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Core\Lib\PDF;
 
+use ArrayObject;
 use Exception;
 use FacturaScripts\Core\DataSrc\Retenciones;
 use FacturaScripts\Core\Lib\TaxExceptions;
@@ -164,9 +165,16 @@ abstract class PDFDocument extends PDFCore
         return $divisa->load($code) ? $divisa->descripcion : '';
     }
 
+    /**
+     * Devuelve las columnas de la tabla de líneas: el campo de la línea como clave y su tipo
+     * (text, number o percentage) y título como valor. Los plugins pueden cambiarlas con el pipe
+     * businessDocLineHeaders, que recibe las columnas en un ArrayObject.
+     *
+     * @return array
+     */
     protected function getLineHeaders(): array
     {
-        return [
+        $headers = new ArrayObject([
             'referencia' => ['type' => 'text', 'title' => $this->i18n->trans('reference') . ' - ' . $this->i18n->trans('description')],
             'cantidad' => ['type' => 'number', 'title' => $this->i18n->trans('quantity')],
             'pvpunitario' => ['type' => 'number', 'title' => $this->i18n->trans('price')],
@@ -176,7 +184,12 @@ abstract class PDFDocument extends PDFCore
             'iva' => ['type' => 'percentage', 'title' => $this->i18n->trans('tax')],
             'recargo' => ['type' => 'percentage', 'title' => $this->i18n->trans('re')],
             'irpf' => ['type' => 'percentage', 'title' => $this->i18n->trans('irpf')]
-        ];
+        ]);
+
+        // permitimos a los plugins añadir, quitar o reordenar columnas
+        $this->pipe('businessDocLineHeaders', $headers);
+
+        return $headers->getArrayCopy();
     }
 
     /**
@@ -273,6 +286,8 @@ abstract class PDFDocument extends PDFCore
 
     /**
      * Generate the body of the page with the model data.
+     * Los plugins pueden cambiar las celdas de cada línea con el pipe businessDocLineRow, que recibe
+     * las celdas en un ArrayObject, la línea y el documento.
      *
      * @param BusinessDocument $model
      */
@@ -323,7 +338,10 @@ abstract class PDFDocument extends PDFCore
                 }
             }
 
-            $tableData[] = $data;
+            // permitimos a los plugins modificar las celdas de la línea
+            $row = new ArrayObject($data);
+            $this->pipe('businessDocLineRow', $row, $line, $model);
+            $tableData[] = $row->getArrayCopy();
 
             if ($line->hasColumn('salto_pagina') && $line->salto_pagina) {
                 $this->removeEmptyCols($tableData, $headers, Tools::number(0));
@@ -354,6 +372,8 @@ abstract class PDFDocument extends PDFCore
 
     /**
      * Inserts the footer of the page with the model data.
+     * Los plugins pueden cambiar las columnas de los totales con el pipe businessDocTotals, que recibe
+     * tres ArrayObject con la misma clave por columna (títulos, valores y opciones) y el documento.
      *
      * @param BusinessDocument $model
      */
@@ -412,7 +432,7 @@ abstract class PDFDocument extends PDFCore
         }
 
         // subtotals
-        $headers = [
+        $headers = new ArrayObject([
             'currency' => $this->i18n->trans('currency'),
             'subtotal' => $this->i18n->trans('subtotal'),
             'dto' => $this->i18n->trans('global-dto'),
@@ -423,34 +443,39 @@ abstract class PDFDocument extends PDFCore
             'totalIrpf' => $this->i18n->trans('retention'),
             'totalSupplied' => $this->i18n->trans('supplied-amount'),
             'total' => $this->i18n->trans('total')
-        ];
-        $rows = [
-            [
-                'currency' => $this->getDivisaName($model->coddivisa),
-                'subtotal' => Tools::number($model->netosindto != $model->neto ? $model->netosindto : 0),
-                'dto' => Tools::number($model->dtopor1) . '%',
-                'dto-2' => Tools::number($model->dtopor2) . '%',
-                'net' => Tools::number($model->neto),
-                'taxes' => Tools::number($model->totaliva),
-                'totalSurcharge' => Tools::number($model->totalrecargo),
-                'totalIrpf' => Tools::number(0 - $model->totalirpf),
-                'totalSupplied' => Tools::number($model->totalsuplidos),
-                'total' => Tools::number($model->total)
-            ]
-        ];
+        ]);
+        $row = new ArrayObject([
+            'currency' => $this->getDivisaName($model->coddivisa),
+            'subtotal' => Tools::number($model->netosindto != $model->neto ? $model->netosindto : 0),
+            'dto' => Tools::number($model->dtopor1) . '%',
+            'dto-2' => Tools::number($model->dtopor2) . '%',
+            'net' => Tools::number($model->neto),
+            'taxes' => Tools::number($model->totaliva),
+            'totalSurcharge' => Tools::number($model->totalrecargo),
+            'totalIrpf' => Tools::number(0 - $model->totalirpf),
+            'totalSupplied' => Tools::number($model->totalsuplidos),
+            'total' => Tools::number($model->total)
+        ]);
+        $cols = new ArrayObject([
+            'subtotal' => ['justification' => 'right'],
+            'dto' => ['justification' => 'right'],
+            'dto-2' => ['justification' => 'right'],
+            'net' => ['justification' => 'right'],
+            'taxes' => ['justification' => 'right'],
+            'totalSurcharge' => ['justification' => 'right'],
+            'totalIrpf' => ['justification' => 'right'],
+            'totalSupplied' => ['justification' => 'right'],
+            'total' => ['justification' => 'right']
+        ]);
+
+        // permitimos a los plugins añadir, quitar o reordenar columnas de los totales
+        $this->pipe('businessDocTotals', $headers, $row, $cols, $model);
+
+        $rows = [$row->getArrayCopy()];
+        $headers = $headers->getArrayCopy();
         $this->removeEmptyCols($rows, $headers, Tools::number(0));
         $tableOptions = [
-            'cols' => [
-                'subtotal' => ['justification' => 'right'],
-                'dto' => ['justification' => 'right'],
-                'dto-2' => ['justification' => 'right'],
-                'net' => ['justification' => 'right'],
-                'taxes' => ['justification' => 'right'],
-                'totalSurcharge' => ['justification' => 'right'],
-                'totalIrpf' => ['justification' => 'right'],
-                'totalSupplied' => ['justification' => 'right'],
-                'total' => ['justification' => 'right']
-            ],
+            'cols' => $cols->getArrayCopy(),
             'shadeCol' => [0.95, 0.95, 0.95],
             'shadeHeadingCol' => [0.95, 0.95, 0.95],
             'width' => $this->tableWidth
