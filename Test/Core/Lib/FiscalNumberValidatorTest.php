@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2025 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2025-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -22,6 +22,7 @@ namespace FacturaScripts\Test\Core\Lib;
 use FacturaScripts\Core\Lib\FiscalNumberValidator;
 use FacturaScripts\Core\Lib\ValidadorEcuador;
 use FacturaScripts\Core\Model\IdentificadorFiscal;
+use FacturaScripts\Core\Tools;
 use PHPUnit\Framework\TestCase;
 
 class FiscalNumberValidatorTest extends TestCase
@@ -200,6 +201,77 @@ class FiscalNumberValidatorTest extends TestCase
         $invalid = ['2598765432001', '2590001234001', '1790012345001'];
         foreach ($invalid as $number) {
             $this->assertFalse(ValidadorEcuador::validarRucPrivada($number));
+        }
+    }
+
+    /**
+     * Comprueba el dígito de verificación y el formato del NIT de Colombia.
+     */
+    public function testValidateColombiaNit(): void
+    {
+        $valid = [
+            // empresas, con y sin separadores
+            '800197268-4', '8001972684', '800.197.268-4', ' 800 197 268 - 4 ',
+            '899999068-1', '890903938-8', '860002964-4', '899999063-3', '900123456-8',
+            // personas físicas: cédula de 6 y de 10 dígitos más el de verificación
+            '123456-3', '1234567890-2',
+        ];
+        foreach ($valid as $number) {
+            $this->assertTrue(
+                FiscalNumberValidator::isValidColombiaNIT($number),
+                sprintf('Expected valid NIT: %s', $number)
+            );
+        }
+
+        $invalid = [
+            // dígito de verificación incorrecto o ausente
+            '800197268-5', '8001972680', '800197268',
+            // longitud inválida
+            '', '12345', '123456789012',
+            // letras y ceros
+            '80019726A-4', 'NIT8001972684', '0000000000',
+        ];
+        foreach ($invalid as $number) {
+            $this->assertFalse(
+                FiscalNumberValidator::isValidColombiaNIT($number),
+                sprintf('Expected invalid NIT: %s', $number)
+            );
+        }
+
+        $this->assertFalse(FiscalNumberValidator::isValidColombiaNIT(null));
+    }
+
+    /**
+     * Comprueba que el NIT solo se valida cuando el país de la instalación es Colombia.
+     */
+    public function testValidateNitOnlyInColombia(): void
+    {
+        // creamos el identificador fiscal necesario para el test
+        $identificador = new IdentificadorFiscal();
+        $identificador->tipoidfiscal = 'NIT';
+        $identificador->validar = false;
+        $this->assertTrue($identificador->save());
+
+        $original = Tools::settings('default', 'codpais');
+
+        try {
+            Tools::settingsSet('default', 'codpais', 'COL');
+            $this->assertTrue(FiscalNumberValidator::validate('NIT', '800197268-4', true));
+            $this->assertFalse(FiscalNumberValidator::validate('NIT', '800197268-5', true));
+
+            // sin forzar, no se valida porque el identificador no tiene marcada la validación
+            $this->assertTrue(FiscalNumberValidator::validate('NIT', '800197268-5'));
+
+            // otros países que también usan el NIT
+            foreach (['BOL', 'GTM', 'SLV', 'VEN'] as $codpais) {
+                Tools::settingsSet('default', 'codpais', $codpais);
+                $this->assertTrue(
+                    FiscalNumberValidator::validate('NIT', '800197268-5', true),
+                    sprintf('NIT should not be validated in %s', $codpais)
+                );
+            }
+        } finally {
+            Tools::settingsSet('default', 'codpais', $original);
         }
     }
 }
