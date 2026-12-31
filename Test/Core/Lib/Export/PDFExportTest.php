@@ -20,6 +20,10 @@
 namespace FacturaScripts\Test\Core\Lib\Export;
 
 use FacturaScripts\Core\Lib\Export\PDFExport;
+use FacturaScripts\Core\Model\CuentaBanco;
+use FacturaScripts\Core\Model\CuentaBancoCliente;
+use FacturaScripts\Core\Model\FormaPago;
+use FacturaScripts\Core\Model\ReciboCliente;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
@@ -124,6 +128,106 @@ final class PDFExportTest extends TestCase
         // eliminamos
         $this->assertTrue($invoice->delete());
         $this->assertTrue($invoice->getSubject()->delete());
+    }
+
+    /**
+     * Comprueba que los datos bancarios del recibo incluyen el SWIFT de la cuenta de la empresa
+     * solo si está definido y si la forma de pago permite imprimirlos.
+     */
+    public function testReceiptBankDataWithCompanySwift(): void
+    {
+        $account = new CuentaBanco();
+        $account->descripcion = 'Test SWIFT';
+        $account->iban = 'ES9121000418450200051332';
+        $account->swift = 'CAIXESBBXXX';
+        $this->assertTrue($account->save());
+
+        $payMethod = new FormaPago();
+        $payMethod->descripcion = 'Transferencia test';
+        $payMethod->codcuentabanco = $account->codcuenta;
+        $payMethod->imprimir = true;
+        $this->assertTrue($payMethod->save());
+
+        $receipt = new ReciboCliente();
+        $receipt->codpago = $payMethod->codpago;
+
+        // con SWIFT
+        $ibanText = 'Transferencia test : ES91 2100 0418 4502 0005 1332';
+        $swiftText = "\n" . Tools::lang('es_ES')->trans('swift') . ': CAIXESBBXXX';
+        $this->assertEquals($ibanText . $swiftText, $this->getBankData($receipt));
+
+        // sin SWIFT
+        $account->swift = '';
+        $this->assertTrue($account->save());
+        $this->assertEquals($ibanText, $this->getBankData($receipt));
+
+        // con SWIFT, pero sin imprimir los datos bancarios
+        $account->swift = 'CAIXESBBXXX';
+        $this->assertTrue($account->save());
+        $payMethod->imprimir = false;
+        $this->assertTrue($payMethod->save());
+        $this->assertEquals('Transferencia test', $this->getBankData($receipt));
+
+        // eliminamos
+        $this->assertTrue($payMethod->delete());
+        $this->assertTrue($account->delete());
+    }
+
+    /**
+     * Comprueba que, si la forma de pago está domiciliada, se muestra el SWIFT de la cuenta del cliente.
+     */
+    public function testReceiptBankDataWithCustomerSwift(): void
+    {
+        $customer = $this->getRandomCustomer();
+        $this->assertTrue($customer->save());
+
+        $account = new CuentaBancoCliente();
+        $account->codcliente = $customer->codcliente;
+        $account->descripcion = 'Test SWIFT';
+        $account->iban = 'ES7921000813610123456789';
+        $account->swift = 'BBVAESMMXXX';
+        $this->assertTrue($account->save());
+
+        $payMethod = new FormaPago();
+        $payMethod->descripcion = 'Domiciliado test';
+        $payMethod->domiciliado = true;
+        $payMethod->imprimir = true;
+        $this->assertTrue($payMethod->save());
+
+        $receipt = new ReciboCliente();
+        $receipt->codcliente = $customer->codcliente;
+        $receipt->codpago = $payMethod->codpago;
+
+        // con SWIFT
+        $ibanText = 'Domiciliado test : ES79 XXXX XXXX XXXX XXXX 6789';
+        $swiftText = "\n" . Tools::lang('es_ES')->trans('swift') . ': BBVAESMMXXX';
+        $this->assertEquals($ibanText . $swiftText, $this->getBankData($receipt));
+
+        // sin SWIFT
+        $account->swift = '';
+        $this->assertTrue($account->save());
+        $this->assertEquals($ibanText, $this->getBankData($receipt));
+
+        // eliminamos
+        $this->assertTrue($payMethod->delete());
+        $this->assertTrue($account->delete());
+        $this->assertTrue($customer->delete());
+    }
+
+    /**
+     * Devuelve los datos bancarios que el PDF muestra para el recibo.
+     */
+    private function getBankData(ReciboCliente $receipt): string
+    {
+        $export = new class extends PDFExport {
+            /** Expone el método protegido para poder comprobar su resultado. */
+            public function bankData(ReciboCliente $receipt): string
+            {
+                return $this->getBankData($receipt);
+            }
+        };
+        $export->newDoc('test', 0, 'es_ES');
+        return $export->bankData($receipt);
     }
 
     protected function tearDown(): void

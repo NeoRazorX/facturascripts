@@ -96,6 +96,9 @@ abstract class PDFDocument extends PDFCore
     }
 
     /**
+     * Devuelve la descripción de la forma de pago con el IBAN y, si está definido, el SWIFT
+     * de la cuenta bancaria: la del cliente si está domiciliado o, si no, la de la empresa.
+     *
      * @param BusinessDocument|ReciboCliente $receipt
      *
      * @return string
@@ -117,13 +120,15 @@ abstract class PDFDocument extends PDFCore
         $cuentaBcoCli = new CuentaBancoCliente();
         $where = [Where::eq('codcliente', $receipt->codcliente)];
         if ($payMethod->domiciliado && $cuentaBcoCli->loadWhere($where, ['principal' => 'DESC'])) {
-            return $payMethod->descripcion . ' : ' . $cuentaBcoCli->getIban(true, true);
+            return $payMethod->descripcion . ' : ' . $cuentaBcoCli->getIban(true, true)
+                . $this->getSwiftText($cuentaBcoCli);
         }
 
         // cuenta bancaria de la empresa
         $cuentaBco = new CuentaBanco();
         if ($payMethod->codcuentabanco && $cuentaBco->load($payMethod->codcuentabanco) && $cuentaBco->iban) {
-            return $payMethod->descripcion . ' : ' . $cuentaBco->getIban(true);
+            return $payMethod->descripcion . ' : ' . $cuentaBco->getIban(true)
+                . $this->getSwiftText($cuentaBco);
         }
 
         // no hay información bancaria
@@ -177,6 +182,20 @@ abstract class PDFDocument extends PDFCore
             'recargo' => ['type' => 'percentage', 'title' => $this->i18n->trans('re')],
             'irpf' => ['type' => 'percentage', 'title' => $this->i18n->trans('irpf')]
         ];
+    }
+
+    /**
+     * Devuelve el SWIFT de la cuenta bancaria en una línea nueva, o una cadena vacía si no está definido.
+     *
+     * @param CuentaBanco|CuentaBancoCliente $bankAccount
+     *
+     * @return string
+     */
+    protected function getSwiftText($bankAccount): string
+    {
+        return empty($bankAccount->swift) ?
+            '' :
+            "\n" . $this->i18n->trans('swift') . ': ' . $bankAccount->swift;
     }
 
     /**
