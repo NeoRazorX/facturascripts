@@ -215,25 +215,35 @@ class EmailSent extends ModelClass
 
     protected function onDelete(): void
     {
-        // eliminamos los archivos adjuntos si existen, una vez eliminado el registro
+        // eliminamos los archivos adjuntos si existen, cuando el borrado del registro está confirmado
         $folderPath = $this->attachment ? $this->attachmentFolder() : null;
         if (null !== $folderPath) {
-            $fullPath = FS_FOLDER . '/' . $folderPath;
-
-            // eliminar todos los archivos del directorio
-            foreach (scandir($fullPath) as $file) {
-                if ('.' === $file || '..' === $file) {
-                    continue;
+            $where = [Where::eq('id', $this->id), Where::eq('uuid', $this->uuid)];
+            static::db()->afterCommit(static function () use ($folderPath, $where) {
+                // si al confirmar este registro sigue existiendo, la carpeta es suya
+                if (static::count($where) > 0) {
+                    return;
                 }
 
-                $filePath = $fullPath . '/' . $file;
-                if (is_file($filePath)) {
-                    unlink($filePath);
+                // otro correo con la misma carpeta ha podido eliminarla en la misma transacción
+                $fullPath = FS_FOLDER . '/' . $folderPath;
+                if (false === is_dir($fullPath)) {
+                    return;
                 }
-            }
 
-            // eliminar el directorio
-            rmdir($fullPath);
+                // eliminar todos los archivos del directorio
+                foreach (scandir($fullPath) as $file) {
+                    $filePath = $fullPath . '/' . $file;
+                    if (is_file($filePath)) {
+                        @unlink($filePath);
+                    }
+                }
+
+                // eliminar el directorio. Falla si ha quedado algún archivo dentro
+                if (false === @rmdir($fullPath)) {
+                    Tools::log()->warning('cant-delete-file', ['%fileName%' => $folderPath]);
+                }
+            });
         }
 
         parent::onDelete();

@@ -150,6 +150,16 @@ abstract class DataBaseEngine
     abstract public function listTables($link);
 
     /**
+     * Indicates if the open transaction has failed and can only be rolled back.
+     *
+     * @param mixed $link
+     */
+    public function isAborted($link): bool
+    {
+        return false;
+    }
+
+    /**
      * Rolls back operations done in the connection since beginTransaction
      *
      * @param mixed $link

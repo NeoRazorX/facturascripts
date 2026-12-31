@@ -254,6 +254,11 @@ class PostgresqlEngine extends DataBaseEngine
         return $this->utilsSQL;
     }
 
+    public function isAborted($link): bool
+    {
+        return pg_transaction_status($link) === PGSQL_TRANSACTION_INERROR;
+    }
+
     /**
      * Indicates if the connection has an active transaction
      *
