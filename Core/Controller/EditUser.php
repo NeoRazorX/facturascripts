@@ -76,34 +76,40 @@ class EditUser extends EditController
         return $user->exists() && $user->nick === $this->user->nick;
     }
 
-    private function protectRestrictedFields(User $user): void
+    /**
+     * Cierra las sesiones abiertas del usuario. Si es el propio usuario, mantiene la de este dispositivo.
+     */
+    protected function closeSessionsAction(): void
     {
-        if ($this->user->admin) {
+        $user = new User();
+        $code = $this->request->input('code', '');
+        if (false === $this->requestTargetMatches($code)) {
+            Tools::log()->warning('not-allowed-update');
+            return;
+        } elseif (false === $user->load($code)) {
+            Tools::log()->error('record-not-found');
+            return;
+        } elseif (false === $this->canUpdateUser($user)) {
+            Tools::log()->warning('not-allowed-update');
+            return;
+        } elseif (false === $this->validateFormToken()) {
             return;
         }
 
-        // estos campos no son editables por usuarios normales, aunque manipulen el formulario
-        $fields = [
-            'idempresa', 'codalmacen', 'codserie', 'codagente', 'level',
-            'creationdate', 'lastactivity', 'lastip', 'lastbrowser',
-        ];
-        foreach ($fields as $field) {
-            $this->request->request->set($field, $user->{$field});
+        $user->closeSessions();
+        if (false === $user->save()) {
+            Tools::log()->error('record-save-error');
+            return;
         }
 
-        foreach (['admin', 'enabled'] as $field) {
-            if ($user->{$field}) {
-                $this->request->request->set($field, 'TRUE');
-            } else {
-                $this->request->request->remove($field);
-            }
+        // si es el propio usuario, renovamos la cookie de este dispositivo para mantener su sesión
+        if ($user->nick === $this->user->nick) {
+            $this->response->cookie('fsLogkey', $user->logkey);
+            Tools::log()->notice('other-sessions-closed');
+            return;
         }
-    }
 
-    private function requestTargetMatches(string $code): bool
-    {
-        $queryCode = $this->request->query('code', '');
-        return $queryCode === '' || $queryCode === $code;
+        Tools::log()->notice('sessions-closed');
     }
 
     /**
@@ -232,6 +238,10 @@ class EditUser extends EditController
             case 'two-factor-verify':
                 $this->twoFactorVerifyAction();
                 return true;
+
+            case 'close-sessions':
+                $this->closeSessionsAction();
+                return true;
         }
 
         return parent::execPreviousAction($action);
@@ -319,6 +329,18 @@ class EditUser extends EditController
                     $view->setSettings('btnDelete', false);
                 }
 
+                // cerrar sesiones (solo para usuarios existentes): las propias, salvo la de este dispositivo
+                if ($view->model->exists()) {
+                    $isOwnUser = $view->model->nick === $this->user->nick;
+                    $view->addButton([
+                        'action' => 'close-sessions',
+                        'color' => 'warning',
+                        'confirm' => true,
+                        'icon' => 'fa-solid fa-right-from-bracket',
+                        'label' => $isOwnUser ? 'close-other-sessions' : 'close-sessions',
+                    ]);
+                }
+
                 // autenticación en dos pasos (solo para usuarios existentes)
                 if (false === $view->model->exists()) {
                     // nada
@@ -397,6 +419,36 @@ class EditUser extends EditController
 
             $columnLangCode->widget->setValuesFromArray($langs, false);
         }
+    }
+
+    private function protectRestrictedFields(User $user): void
+    {
+        if ($this->user->admin) {
+            return;
+        }
+
+        // estos campos no son editables por usuarios normales, aunque manipulen el formulario
+        $fields = [
+            'idempresa', 'codalmacen', 'codserie', 'codagente', 'level',
+            'creationdate', 'lastactivity', 'lastip', 'lastbrowser',
+        ];
+        foreach ($fields as $field) {
+            $this->request->request->set($field, $user->{$field});
+        }
+
+        foreach (['admin', 'enabled'] as $field) {
+            if ($user->{$field}) {
+                $this->request->request->set($field, 'TRUE');
+            } else {
+                $this->request->request->remove($field);
+            }
+        }
+    }
+
+    private function requestTargetMatches(string $code): bool
+    {
+        $queryCode = $this->request->query('code', '');
+        return $queryCode === '' || $queryCode === $code;
     }
 
     protected function twoFactorDisableAction(): void

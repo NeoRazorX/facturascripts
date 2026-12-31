@@ -36,18 +36,6 @@ final class LoginTest extends TestCase
     /** @var Login */
     private $controller;
 
-    protected function setUp(): void
-    {
-        $this->controller = new Login('Login', '/login');
-        $this->controller->clearIncidents();
-    }
-
-    protected function tearDown(): void
-    {
-        $this->controller->clearIncidents();
-        (new MultiRequestProtection())->clearSeed();
-    }
-
     public function testBlockIP(): void
     {
         // bloqueamos la IP MAX_INCIDENT_COUNT - 1 veces y comprobamos que no se bloquea
@@ -136,127 +124,6 @@ final class LoginTest extends TestCase
         $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
     }
 
-    public function testSaveIncidentWithoutUserOnlyAffectsIpList(): void
-    {
-        // varios incidentes sin usuario no deben acumular contador por usuario
-        $ip = $this->getRandomIp();
-        $user = 'ghost';
-        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
-            $this->controller->saveIncident($ip);
-        }
-
-        // la IP sí está bloqueada
-        $this->assertTrue($this->controller->userHasManyIncidents($ip));
-
-        // pero un usuario no relacionado consultado desde otra IP no
-        $this->assertFalse($this->controller->userHasManyIncidents($this->getRandomIp(), $user));
-    }
-
-    public function testIncidentsAreIndependentBetweenUsers(): void
-    {
-        // un usuario acumula incidentes hasta justo por debajo del umbral
-        $ip = $this->getRandomIp();
-        $userA = 'alice';
-        $userB = 'bob';
-        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT - 1; $i++) {
-            $this->controller->saveIncident($this->getRandomIp(), $userA);
-        }
-
-        // otro usuario, consultado desde una IP nueva, no debe verse afectado
-        $this->assertFalse($this->controller->userHasManyIncidents($ip, $userB));
-    }
-
-    public function testClearIncidentsRemovesBothLists(): void
-    {
-        $ip = $this->getRandomIp();
-        $user = 'carol';
-        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
-            $this->controller->saveIncident($ip, $user);
-        }
-        $this->assertTrue($this->controller->userHasManyIncidents($ip));
-        $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
-
-        $this->controller->clearIncidents();
-
-        $this->assertFalse($this->controller->userHasManyIncidents($ip));
-        $this->assertFalse($this->controller->userHasManyIncidents($ip, $user));
-    }
-
-    public function testReservedAttemptsCountWhileInFlight(): void
-    {
-        // los intentos simultáneos se reservan antes de verificar la contraseña,
-        // así que los que siguen en curso ya cuentan para el umbral
-        $ip = $this->getRandomIp();
-        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
-            $this->assertNotNull($this->controller->reserveAttempt($ip, 'user' . $i));
-        }
-
-        // el siguiente intento se bloquea, aunque ninguno de los anteriores haya terminado
-        $this->assertNull($this->controller->reserveAttempt($ip, 'another-user'));
-        $this->assertTrue($this->controller->userHasManyIncidents($ip));
-    }
-
-    public function testReleaseAttemptOnlyRemovesThatAttempt(): void
-    {
-        // dejamos la IP y el usuario a un incidente del umbral
-        $ip = $this->getRandomIp();
-        $user = 'dave';
-        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT - 1; $i++) {
-            $this->controller->saveIncident($ip, $user);
-        }
-
-        // el intento reservado alcanza el umbral
-        $attempt = $this->controller->reserveAttempt($ip, $user);
-        $this->assertNotNull($attempt);
-        $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
-
-        // al liberarlo, los incidentes anteriores se mantienen
-        $this->controller->releaseAttempt($attempt);
-        $this->assertFalse($this->controller->userHasManyIncidents($ip, $user));
-
-        // un identificador vacío no libera los incidentes sin reserva
-        $this->controller->releaseAttempt('');
-        $this->controller->saveIncident($ip, $user);
-        $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
-    }
-
-    public function testLoginOnlyCountsFailedAttempts(): void
-    {
-        // usuario con 2FA, para que el login correcto termine sin redirigir
-        $password = 'test-password-' . bin2hex(random_bytes(4));
-        $user = $this->getRandomUser();
-        $user->setPassword($password);
-        $user->enableTwoFactor('ABCDEFGHIJKLMNOP');
-        $this->assertTrue($user->save());
-
-        $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
-        $ip = $this->getRandomIp();
-        $_SERVER['REMOTE_ADDR'] = $ip;
-
-        try {
-            // los logins correctos liberan el intento reservado y no cuentan como incidentes
-            for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
-                $this->login($user->nick, $password);
-            }
-            $this->assertFalse($this->controller->userHasManyIncidents($ip, $user->nick));
-            $this->assertSame($user->nick, $this->controller->two_factor_user);
-
-            // los fallidos sí cuentan, hasta bloquear la IP y el usuario
-            for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
-                $this->login($user->nick, 'wrong-password');
-            }
-            $this->assertTrue($this->controller->userHasManyIncidents($ip));
-            $this->assertTrue($this->controller->userHasManyIncidents($this->getRandomIp(), $user->nick));
-        } finally {
-            if (null === $previousIp) {
-                unset($_SERVER['REMOTE_ADDR']);
-            } else {
-                $_SERVER['REMOTE_ADDR'] = $previousIp;
-            }
-            $user->delete();
-        }
-    }
-
     public function testChangePasswordNeedsSecret(): void
     {
         // el sufijo numérico garantiza que la contraseña cumple la política aunque el hex no traiga dígitos
@@ -304,34 +171,20 @@ final class LoginTest extends TestCase
         }
     }
 
-    public function testRecoverySecretIsDbPasswordWhenSet(): void
+    public function testClearIncidentsRemovesBothLists(): void
     {
-        // con contraseña de base de datos, el secreto es esa contraseña
-        $dbPassword = (string)Tools::config('db_pass', '');
-        if ('' === $dbPassword) {
-            $this->markTestSkipped('database-without-password');
+        $ip = $this->getRandomIp();
+        $user = 'carol';
+        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
+            $this->controller->saveIncident($ip, $user);
         }
+        $this->assertTrue($this->controller->userHasManyIncidents($ip));
+        $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
 
-        $this->assertSame($dbPassword, $this->invoke('getRecoverySecret', []));
-    }
+        $this->controller->clearIncidents();
 
-    public function testTitleBeforeAndAfterWizard(): void
-    {
-        $homepage = Tools::settings('default', 'homepage');
-
-        try {
-            // antes del asistente no se muestra el nombre provisional de la empresa
-            Tools::settingsSet('default', 'homepage', null);
-            $this->runController();
-            $this->assertSame('FacturaScripts', $this->controller->title);
-
-            // después del asistente se muestra el nombre de la empresa
-            Tools::settingsSet('default', 'homepage', 'Root');
-            $this->runController();
-            $this->assertSame(Empresas::default()->nombrecorto, $this->controller->title);
-        } finally {
-            Tools::settingsSet('default', 'homepage', $homepage);
-        }
+        $this->assertFalse($this->controller->userHasManyIncidents($ip));
+        $this->assertFalse($this->controller->userHasManyIncidents($ip, $user));
     }
 
     public function testFormTokenIgnoresStaleNickCookie(): void
@@ -347,21 +200,55 @@ final class LoginTest extends TestCase
         $this->assertTrue($this->invoke('validateFormToken', [$request]));
     }
 
-    public function testLogoutTokenRequiresNick(): void
+    public function testIncidentsAreIndependentBetweenUsers(): void
     {
-        // el enlace de cerrar sesión se genera en páginas con sesión, con el nick en la semilla
-        $request = new Request([
-            'cookies' => ['fsNick' => 'admin'],
-            'query' => ['multireqtoken' => $this->newToken('admin')],
-        ]);
-        $this->assertTrue($this->invoke('checkFormToken', [$request, 'admin']));
+        // un usuario acumula incidentes hasta justo por debajo del umbral
+        $ip = $this->getRandomIp();
+        $userA = 'alice';
+        $userB = 'bob';
+        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT - 1; $i++) {
+            $this->controller->saveIncident($this->getRandomIp(), $userA);
+        }
 
-        // un token sin el nick no sirve para cerrar la sesión de ese usuario
-        $request = new Request([
-            'cookies' => ['fsNick' => 'admin'],
-            'query' => ['multireqtoken' => $this->newToken('')],
-        ]);
-        $this->assertFalse($this->invoke('checkFormToken', [$request, 'admin']));
+        // otro usuario, consultado desde una IP nueva, no debe verse afectado
+        $this->assertFalse($this->controller->userHasManyIncidents($ip, $userB));
+    }
+
+    public function testLoginOnlyCountsFailedAttempts(): void
+    {
+        // usuario con 2FA, para que el login correcto termine sin redirigir
+        $password = 'test-password-' . bin2hex(random_bytes(4));
+        $user = $this->getRandomUser();
+        $user->setPassword($password);
+        $user->enableTwoFactor('ABCDEFGHIJKLMNOP');
+        $this->assertTrue($user->save());
+
+        $previousIp = $_SERVER['REMOTE_ADDR'] ?? null;
+        $ip = $this->getRandomIp();
+        $_SERVER['REMOTE_ADDR'] = $ip;
+
+        try {
+            // los logins correctos liberan el intento reservado y no cuentan como incidentes
+            for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
+                $this->login($user->nick, $password);
+            }
+            $this->assertFalse($this->controller->userHasManyIncidents($ip, $user->nick));
+            $this->assertSame($user->nick, $this->controller->two_factor_user);
+
+            // los fallidos sí cuentan, hasta bloquear la IP y el usuario
+            for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
+                $this->login($user->nick, 'wrong-password');
+            }
+            $this->assertTrue($this->controller->userHasManyIncidents($ip));
+            $this->assertTrue($this->controller->userHasManyIncidents($this->getRandomIp(), $user->nick));
+        } finally {
+            if (null === $previousIp) {
+                unset($_SERVER['REMOTE_ADDR']);
+            } else {
+                $_SERVER['REMOTE_ADDR'] = $previousIp;
+            }
+            $user->delete();
+        }
     }
 
     public function testLogoutIsIdempotent(): void
@@ -371,6 +258,10 @@ final class LoginTest extends TestCase
         $user->newLogkey('127.0.0.1', 'phpunit');
         $this->assertTrue($user->save());
         $logkey = $user->logkey;
+
+        // sin permitir varias sesiones, cerrar la sesión invalida la logkey
+        $previous = Tools::settings('default', 'multi_session', false);
+        Tools::settingsSet('default', 'multi_session', false);
 
         try {
             $controller = new TestableLogin('Login', '/login');
@@ -401,8 +292,26 @@ final class LoginTest extends TestCase
             $this->assertSame(3, $controller->redirects);
             $this->assertEmpty(Tools::log()->read('', ['warning', 'error']));
         } finally {
+            Tools::settingsSet('default', 'multi_session', $previous);
             $user->delete();
         }
+    }
+
+    public function testLogoutTokenRequiresNick(): void
+    {
+        // el enlace de cerrar sesión se genera en páginas con sesión, con el nick en la semilla
+        $request = new Request([
+            'cookies' => ['fsNick' => 'admin'],
+            'query' => ['multireqtoken' => $this->newToken('admin')],
+        ]);
+        $this->assertTrue($this->invoke('checkFormToken', [$request, 'admin']));
+
+        // un token sin el nick no sirve para cerrar la sesión de ese usuario
+        $request = new Request([
+            'cookies' => ['fsNick' => 'admin'],
+            'query' => ['multireqtoken' => $this->newToken('')],
+        ]);
+        $this->assertFalse($this->invoke('checkFormToken', [$request, 'admin']));
     }
 
     public function testLogoutWithInvalidTokenKeepsSession(): void
@@ -424,6 +333,36 @@ final class LoginTest extends TestCase
             $this->assertSame(0, $controller->cookiesCleared);
             $this->assertSame(0, $controller->redirects);
         } finally {
+            $user->delete();
+        }
+    }
+
+    /**
+     * Con varias sesiones permitidas, cerrar la sesión solo afecta al dispositivo que la cierra.
+     */
+    public function testLogoutWithMultiSessionKeepsOtherDevices(): void
+    {
+        $user = $this->getRandomUser();
+        $user->newLogkey('127.0.0.1', 'phpunit');
+        $this->assertTrue($user->save());
+
+        $previous = Tools::settings('default', 'multi_session', false);
+        Tools::settingsSet('default', 'multi_session', true);
+
+        try {
+            $controller = new TestableLogin('Login', '/login');
+            $request = new Request([
+                'cookies' => ['fsNick' => $user->nick, 'fsLogkey' => $user->logkey],
+                'query' => ['action' => 'logout', 'multireqtoken' => $this->newToken($user->nick)],
+            ]);
+            $this->invokeOn($controller, 'logoutAction', [$request]);
+
+            // este dispositivo pierde las cookies, pero la clave sigue siendo válida en los demás
+            $this->assertSame(1, $controller->cookiesCleared);
+            $this->assertSame(1, $controller->redirects);
+            $this->assertTrue($this->reloadUser($user)->verifyLogkey($user->logkey));
+        } finally {
+            Tools::settingsSet('default', 'multi_session', $previous);
             $user->delete();
         }
     }
@@ -454,6 +393,90 @@ final class LoginTest extends TestCase
             } else {
                 $_SERVER['REMOTE_ADDR'] = $previousIp;
             }
+        }
+    }
+
+    public function testRecoverySecretIsDbPasswordWhenSet(): void
+    {
+        // con contraseña de base de datos, el secreto es esa contraseña
+        $dbPassword = (string)Tools::config('db_pass', '');
+        if ('' === $dbPassword) {
+            $this->markTestSkipped('database-without-password');
+        }
+
+        $this->assertSame($dbPassword, $this->invoke('getRecoverySecret', []));
+    }
+
+    public function testReleaseAttemptOnlyRemovesThatAttempt(): void
+    {
+        // dejamos la IP y el usuario a un incidente del umbral
+        $ip = $this->getRandomIp();
+        $user = 'dave';
+        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT - 1; $i++) {
+            $this->controller->saveIncident($ip, $user);
+        }
+
+        // el intento reservado alcanza el umbral
+        $attempt = $this->controller->reserveAttempt($ip, $user);
+        $this->assertNotNull($attempt);
+        $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
+
+        // al liberarlo, los incidentes anteriores se mantienen
+        $this->controller->releaseAttempt($attempt);
+        $this->assertFalse($this->controller->userHasManyIncidents($ip, $user));
+
+        // un identificador vacío no libera los incidentes sin reserva
+        $this->controller->releaseAttempt('');
+        $this->controller->saveIncident($ip, $user);
+        $this->assertTrue($this->controller->userHasManyIncidents($ip, $user));
+    }
+
+    public function testReservedAttemptsCountWhileInFlight(): void
+    {
+        // los intentos simultáneos se reservan antes de verificar la contraseña,
+        // así que los que siguen en curso ya cuentan para el umbral
+        $ip = $this->getRandomIp();
+        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
+            $this->assertNotNull($this->controller->reserveAttempt($ip, 'user' . $i));
+        }
+
+        // el siguiente intento se bloquea, aunque ninguno de los anteriores haya terminado
+        $this->assertNull($this->controller->reserveAttempt($ip, 'another-user'));
+        $this->assertTrue($this->controller->userHasManyIncidents($ip));
+    }
+
+    public function testSaveIncidentWithoutUserOnlyAffectsIpList(): void
+    {
+        // varios incidentes sin usuario no deben acumular contador por usuario
+        $ip = $this->getRandomIp();
+        $user = 'ghost';
+        for ($i = 0; $i < Login::MAX_INCIDENT_COUNT; $i++) {
+            $this->controller->saveIncident($ip);
+        }
+
+        // la IP sí está bloqueada
+        $this->assertTrue($this->controller->userHasManyIncidents($ip));
+
+        // pero un usuario no relacionado consultado desde otra IP no
+        $this->assertFalse($this->controller->userHasManyIncidents($this->getRandomIp(), $user));
+    }
+
+    public function testTitleBeforeAndAfterWizard(): void
+    {
+        $homepage = Tools::settings('default', 'homepage');
+
+        try {
+            // antes del asistente no se muestra el nombre provisional de la empresa
+            Tools::settingsSet('default', 'homepage', null);
+            $this->runController();
+            $this->assertSame('FacturaScripts', $this->controller->title);
+
+            // después del asistente se muestra el nombre de la empresa
+            Tools::settingsSet('default', 'homepage', 'Root');
+            $this->runController();
+            $this->assertSame(Empresas::default()->nombrecorto, $this->controller->title);
+        } finally {
+            Tools::settingsSet('default', 'homepage', $homepage);
         }
     }
 
@@ -519,6 +542,18 @@ final class LoginTest extends TestCase
         ob_start();
         $this->controller->run();
         ob_end_clean();
+    }
+
+    protected function setUp(): void
+    {
+        $this->controller = new Login('Login', '/login');
+        $this->controller->clearIncidents();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->controller->clearIncidents();
+        (new MultiRequestProtection())->clearSeed();
     }
 }
 

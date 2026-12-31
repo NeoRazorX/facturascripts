@@ -30,6 +30,7 @@ use FacturaScripts\Test\Traits\DefaultSettingsTrait;
 use FacturaScripts\Test\Traits\LogErrorsTrait;
 use FacturaScripts\Test\Traits\RandomDataTrait;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
 final class EditUserTest extends TestCase
 {
@@ -40,6 +41,98 @@ final class EditUserTest extends TestCase
     public static function setUpBeforeClass(): void
     {
         self::setDefaultSettings();
+    }
+
+    /**
+     * Un administrador puede cerrar las sesiones de otro usuario sin perder la suya.
+     */
+    public function testAdminCanCloseSessionsOfAnotherUser(): void
+    {
+        $admin = $this->getRandomUser();
+        $admin->admin = true;
+        $admin->newLogkey('127.0.0.1', 'phpunit');
+        $adminLogkey = $admin->logkey;
+        $user = $this->getRandomUser();
+        $user->newLogkey('127.0.0.1', 'phpunit');
+        $userLogkey = $user->logkey;
+
+        $this->assertTrue($admin->save());
+        $this->assertTrue($user->save());
+
+        try {
+            $controller = $this->runController($admin, ['code' => $user->nick], [
+                'action' => 'close-sessions',
+                'code' => $user->nick,
+            ]);
+
+            // el administrador no debe recibir la clave del otro usuario
+            $this->assertNull($this->getLogkeyCookie($controller));
+
+            $user->load($user->nick);
+            $this->assertNotEmpty($user->logkey);
+            $this->assertFalse($user->verifyLogkey($userLogkey));
+
+            $admin->load($admin->nick);
+            $this->assertTrue($admin->verifyLogkey($adminLogkey));
+        } finally {
+            $this->deleteUser($user->nick);
+            $this->deleteUser($admin->nick);
+        }
+    }
+
+    public function testAdminCannotDeleteItself(): void
+    {
+        $admin = $this->getRandomUser();
+        $admin->admin = true;
+        $this->assertTrue($admin->save());
+
+        try {
+            $this->runController($admin, ['code' => $admin->nick], [
+                'action' => 'delete',
+                'code' => $admin->nick,
+            ]);
+
+            $admin->load($admin->nick);
+            $this->assertTrue($admin->exists());
+        } finally {
+            $this->deleteUser($admin->nick);
+        }
+    }
+
+    public function testCannotDisplayExistingTwoFactorSecret(): void
+    {
+        $user = $this->getRandomUser();
+        $user->enableTwoFactor('ABCDEFGHIJKLMNOP');
+        $this->assertTrue($user->save());
+
+        try {
+            $controller = $this->runController($user, ['code' => $user->nick], [
+                'action' => 'two-factor-enable',
+                'code' => $user->nick,
+            ]);
+
+            $this->assertNotSame('EditUserTwoFactor', $controller->getTemplate());
+        } finally {
+            $this->deleteUser($user->nick);
+        }
+    }
+
+    public function testPageOptionsOpenWithTheUserSelected(): void
+    {
+        $user = $this->getRandomUser();
+        $this->assertTrue($user->save());
+
+        try {
+            $controller = $this->runController($user, ['code' => $user->nick], []);
+
+            $settings = $controller->views['ListPageOption']->settings;
+            $this->assertSame([
+                'nick' => $user->nick,
+                'url' => 'EditUser?code=' . rawurlencode($user->nick) . '&activetab=ListPageOption',
+            ], $settings['rowUrlParams']);
+        } finally {
+            $this->deleteUser($user->nick);
+        }
     }
 
     public function testUserCannotEditOrDisableTwoFactorForAnotherUser(): void
@@ -146,69 +239,53 @@ final class EditUserTest extends TestCase
         }
     }
 
-    public function testAdminCannotDeleteItself(): void
-    {
-        $admin = $this->getRandomUser();
-        $admin->admin = true;
-        $this->assertTrue($admin->save());
-
-        try {
-            $this->runController($admin, ['code' => $admin->nick], [
-                'action' => 'delete',
-                'code' => $admin->nick,
-            ]);
-
-            $admin->load($admin->nick);
-            $this->assertTrue($admin->exists());
-        } finally {
-            $this->deleteUser($admin->nick);
-        }
-    }
-
-    public function testCannotDisplayExistingTwoFactorSecret(): void
+    /**
+     * Un usuario puede cerrar sus sesiones, pero no las de otro.
+     */
+    public function testUserCanOnlyCloseOwnSessions(): void
     {
         $user = $this->getRandomUser();
-        $user->enableTwoFactor('ABCDEFGHIJKLMNOP');
+        $user->newLogkey('127.0.0.1', 'phpunit');
+        $userLogkey = $user->logkey;
+        $victim = $this->getRandomUser();
+        $victim->newLogkey('127.0.0.1', 'phpunit');
+        $victimLogkey = $victim->logkey;
+
         $this->assertTrue($user->save());
+        $this->assertTrue($victim->save());
 
         try {
+            // ni enviando el código de otro usuario en el formulario, ni también en la url
+            foreach ([$user->nick, $victim->nick] as $queryCode) {
+                try {
+                    $this->runController($user, ['code' => $queryCode], [
+                        'action' => 'close-sessions',
+                        'code' => $victim->nick,
+                    ]);
+                } catch (KernelException $exception) {
+                    // la ficha de otro usuario no se puede mostrar
+                    $this->assertSame($victim->nick, $queryCode);
+                }
+
+                $victim->load($victim->nick);
+                $this->assertTrue($victim->verifyLogkey($victimLogkey));
+            }
+
+            // las suyas sí: la clave anterior deja de servir en los otros dispositivos
             $controller = $this->runController($user, ['code' => $user->nick], [
-                'action' => 'two-factor-enable',
+                'action' => 'close-sessions',
                 'code' => $user->nick,
             ]);
+            $user->load($user->nick);
+            $this->assertNotEmpty($user->logkey);
+            $this->assertFalse($user->verifyLogkey($userLogkey));
 
-            $this->assertNotSame('EditUserTwoFactor', $controller->getTemplate());
+            // pero este dispositivo recibe la clave nueva y mantiene la sesión
+            $this->assertTrue($user->verifyLogkey($this->getLogkeyCookie($controller) ?? ''));
         } finally {
+            $this->deleteUser($victim->nick);
             $this->deleteUser($user->nick);
         }
-    }
-
-    public function testPageOptionsOpenWithTheUserSelected(): void
-    {
-        $user = $this->getRandomUser();
-        $this->assertTrue($user->save());
-
-        try {
-            $controller = $this->runController($user, ['code' => $user->nick], []);
-
-            $settings = $controller->views['ListPageOption']->settings;
-            $this->assertSame([
-                'nick' => $user->nick,
-                'url' => 'EditUser?code=' . rawurlencode($user->nick) . '&activetab=ListPageOption',
-            ], $settings['rowUrlParams']);
-        } finally {
-            $this->deleteUser($user->nick);
-        }
-    }
-
-    protected function setUp(): void
-    {
-        MiniLog::clear();
-    }
-
-    protected function tearDown(): void
-    {
-        $this->logErrors();
     }
 
     private function deleteUser(string $nick): void
@@ -217,6 +294,16 @@ final class EditUserTest extends TestCase
         if ($user->load($nick)) {
             $this->assertTrue($user->delete());
         }
+    }
+
+    /**
+     * Devuelve la clave de sesión que el controlador envía al navegador, o null si no envía ninguna.
+     */
+    private function getLogkeyCookie(EditUser $controller): ?string
+    {
+        $response = (new ReflectionProperty(EditUser::class, 'response'))->getValue($controller);
+        $cookies = (new ReflectionProperty(Response::class, 'cookies'))->getValue($response);
+        return $cookies['fsLogkey']['value'] ?? null;
     }
 
     private function runController(User $user, array $query, array $request): EditUser
@@ -237,5 +324,15 @@ final class EditUserTest extends TestCase
         $response = new Response();
         $controller->privateCore($response, $user, $permissions);
         return $controller;
+    }
+
+    protected function setUp(): void
+    {
+        MiniLog::clear();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->logErrors();
     }
 }
