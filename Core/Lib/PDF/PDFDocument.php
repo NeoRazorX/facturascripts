@@ -19,6 +19,7 @@
 
 namespace FacturaScripts\Core\Lib\PDF;
 
+use Closure;
 use Exception;
 use FacturaScripts\Core\DataSrc\Retenciones;
 use FacturaScripts\Core\Lib\TaxExceptions;
@@ -41,6 +42,7 @@ use FacturaScripts\Dinamic\Model\Impuesto;
 use FacturaScripts\Dinamic\Model\Pais;
 use FacturaScripts\Dinamic\Model\Proveedor;
 use FacturaScripts\Dinamic\Model\ReciboCliente;
+use ReflectionFunction;
 
 /**
  * PDF document data.
@@ -54,8 +56,54 @@ abstract class PDFDocument extends PDFCore
 
     const INVOICE_TOTALS_Y = 200;
 
+    /** Ancho, en puntos, que ocupa cada imagen (QR, firma...) cuando hay varias: la imagen y su separación. */
+    const QR_CELL_WIDTH = 120;
+
+    /** Lado, en puntos, de las imágenes de los plugins: el mínimo para que un QR tenga 3x3 cm. */
+    const QR_SIZE = 110;
+
     /** @var FormatoDocumento */
     protected $format;
+
+    /**
+     * Pide a todos los plugins sus imágenes (QR, firma...) para un hueco. No se usa pipe() porque se queda con la
+     * primera respuesta y descarta las de los demás plugins.
+     *
+     * La imagen, el título y el subtítulo son tres extensiones distintas: se emparejan por el objeto que las
+     * registró, para que cada imagen lleve los textos de su plugin.
+     *
+     * @param string $slot Header o AfterLines.
+     * @param BusinessDocument $model
+     *
+     * @return array<int, array{image: string, title: ?string, subtitle: ?string}> Por orden de prioridad.
+     */
+    protected function collectQRs(string $slot, $model): array
+    {
+        $titles = $this->getExtensionsByOwner('qrTitle' . $slot);
+        $subtitles = $this->getExtensionsByOwner('qrSubtitle' . $slot);
+
+        $items = [];
+        foreach ($this->getExtensionsByOwner('qrImage' . $slot) as $owner => $function) {
+            $image = $function($model);
+            if (empty($image)) {
+                continue;
+            }
+
+            $items[] = [
+                'image' => $image,
+                'title' => isset($titles[$owner]) ? $titles[$owner]($model) : null,
+                'subtitle' => isset($subtitles[$owner]) ? $subtitles[$owner]($model) : null
+            ];
+        }
+
+        // con una sola imagen, los textos que no da su extensión los puede dar otra
+        if (count($items) === 1) {
+            $items[0]['title'] ??= $this->pipe('qrTitle' . $slot, $model);
+            $items[0]['subtitle'] ??= $this->pipe('qrSubtitle' . $slot, $model);
+        }
+
+        return $items;
+    }
 
     /**
      * Combine address if the parameters don´t empty
@@ -73,26 +121,6 @@ abstract class PDFDocument extends PDFCore
         $completeAddress .= empty($model->provincia) ? '' : ' (' . Tools::fixHtml($model->provincia) . ')';
         $completeAddress .= empty($model->codpais) ? '' : ', ' . $this->getCountryName($model->codpais);
         return $completeAddress;
-    }
-
-    /**
-     * Returns the combination of the address.
-     * If it is a supplier invoice, it returns the supplier's default address.
-     * If it is a customer invoice, return the invoice address
-     *
-     * @param Cliente|Proveedor $subject
-     * @param BusinessDocument|Contacto $model
-     *
-     * @return string
-     */
-    protected function getDocAddress($subject, $model): string
-    {
-        if (isset($model->codproveedor) && empty($model->direccion)) {
-            $contacto = $subject->getDefaultAddress();
-            return $this->combineAddress($contacto);
-        }
-
-        return $this->combineAddress($model);
     }
 
     /**
@@ -164,6 +192,52 @@ abstract class PDFDocument extends PDFCore
         return $divisa->load($code) ? $divisa->descripcion : '';
     }
 
+    /**
+     * Returns the combination of the address.
+     * If it is a supplier invoice, it returns the supplier's default address.
+     * If it is a customer invoice, return the invoice address
+     *
+     * @param Cliente|Proveedor $subject
+     * @param BusinessDocument|Contacto $model
+     *
+     * @return string
+     */
+    protected function getDocAddress($subject, $model): string
+    {
+        if (isset($model->codproveedor) && empty($model->direccion)) {
+            $contacto = $subject->getDefaultAddress();
+            return $this->combineAddress($contacto);
+        }
+
+        return $this->combineAddress($model);
+    }
+
+    /**
+     * Devuelve las extensiones registradas con un nombre, ya enlazadas a este objeto y por orden de prioridad.
+     *
+     * @param string $name Nombre de la extensión.
+     *
+     * @return array<string, Closure> La clave identifica al objeto (o a la clase) que registró la extensión.
+     */
+    protected function getExtensionsByOwner(string $name): array
+    {
+        if (false === $this->hasExtension($name)) {
+            return [];
+        }
+
+        $functions = [];
+        foreach (static::$extensionCache[$name] as $function) {
+            $reflection = new ReflectionFunction($function);
+            $object = $reflection->getClosureThis();
+            $owner = is_null($object) ?
+                (string)$reflection->getClosureScopeClass()?->getName() :
+                get_class($object) . '#' . spl_object_id($object);
+            $functions[$owner] = $function->bindTo($this, static::class);
+        }
+
+        return $functions;
+    }
+
     protected function getLineHeaders(): array
     {
         return [
@@ -177,27 +251,6 @@ abstract class PDFDocument extends PDFCore
             'recargo' => ['type' => 'percentage', 'title' => $this->i18n->trans('re')],
             'irpf' => ['type' => 'percentage', 'title' => $this->i18n->trans('irpf')]
         ];
-    }
-
-    /**
-     * @param BusinessDocument $model
-     *
-     * @return string[]
-     */
-    protected function getTaxExceptions($model): array
-    {
-        $allExceptions = TaxExceptions::all();
-        $found = [];
-
-        foreach ($model->getLines() as $line) {
-            if (!empty($line->excepcioniva) && !isset($found[$line->excepcioniva])) {
-                $found[$line->excepcioniva] = isset($allExceptions[$line->excepcioniva])
-                    ? $this->i18n->trans($allExceptions[$line->excepcioniva])
-                    : $line->excepcioniva;
-            }
-        }
-
-        return $found;
     }
 
     /**
@@ -272,15 +325,34 @@ abstract class PDFDocument extends PDFCore
     }
 
     /**
+     * @param BusinessDocument $model
+     *
+     * @return string[]
+     */
+    protected function getTaxExceptions($model): array
+    {
+        $allExceptions = TaxExceptions::all();
+        $found = [];
+
+        foreach ($model->getLines() as $line) {
+            if (!empty($line->excepcioniva) && !isset($found[$line->excepcioniva])) {
+                $found[$line->excepcioniva] = isset($allExceptions[$line->excepcioniva])
+                    ? $this->i18n->trans($allExceptions[$line->excepcioniva])
+                    : $line->excepcioniva;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
      * Generate the body of the page with the model data.
      *
      * @param BusinessDocument $model
      */
     protected function insertBusinessDocBody($model)
     {
-        $qrTitle = $this->pipe('qrTitleAfterLines', $model);
-        $qrImage = $this->pipe('qrImageAfterLines', $model);
-        $qrSubtitle = $this->pipe('qrSubtitleAfterLines', $model);
+        $qrs = $this->collectQRs('AfterLines', $model);
 
         $headers = [];
         $tableOptions = [
@@ -338,8 +410,12 @@ abstract class PDFDocument extends PDFCore
             $this->pdf->ezTable($tableData, $headers, '', $tableOptions);
         }
 
-        // añadir el código QR si existe
-        if (!empty($qrImage)) {
+        // añadir las imágenes de los plugins (QR, firma...), si existen
+        if (count($qrs) > 1) {
+            // todas las que quepan a lo ancho, para ocupar el menor alto posible
+            $width = $this->pdf->ez['pageWidth'] - $this->pdf->ez['leftMargin'] - $this->pdf->ez['rightMargin'];
+            $this->renderQRs($qrs, $this->pdf->y - 10, (int)floor($width / self::QR_CELL_WIDTH));
+        } elseif (count($qrs) === 1) {
             // Añadir margen superior antes del QR
             $this->pdf->y -= 10;
 
@@ -348,7 +424,7 @@ abstract class PDFDocument extends PDFCore
             $rightBlockWidth = $pageWidth * 0.2; // 20% para el QR (igual que en header)
             $leftBlockWidth = $pageWidth * 0.8;  // 80% espacio libre a la izquierda (igual que en header)
 
-            $this->renderQRimage($qrImage, $qrTitle, $qrSubtitle, $this->pdf->ez['leftMargin'], $this->pdf->y, $leftBlockWidth, $rightBlockWidth);
+            $this->renderQRimage($qrs[0]['image'], $qrs[0]['title'], $qrs[0]['subtitle'], $this->pdf->ez['leftMargin'], $this->pdf->y, $leftBlockWidth, $rightBlockWidth);
         }
     }
 
@@ -480,17 +556,16 @@ abstract class PDFDocument extends PDFCore
      */
     protected function insertBusinessDocHeader($model)
     {
-        // obtenemos el QR y el título desde las extensiones
-        $qrTitle = $this->pipe('qrTitleHeader', $model);
-        $qrImage = $this->pipe('qrImageHeader', $model);
-        $qrSubtitle = $this->pipe('qrSubtitleHeader', $model);
+        // obtenemos las imágenes (QR, firma...) y sus textos desde las extensiones
+        $qrs = $this->collectQRs('Header', $model);
 
-
-        // Definir anchos de los bloques según si existe imagen QR o no
+        // Definir anchos de los bloques según el número de imágenes
         $pageWidth = $this->pdf->ez['pageWidth'] - $this->pdf->ez['leftMargin'] - $this->pdf->ez['rightMargin'];
-        $hasQrImage = !empty($qrImage);
-
-        if ($hasQrImage) {
+        if (count($qrs) > 1) {
+            // Si hay varias imágenes, van de dos en dos y los datos del cliente ocupan el resto
+            $rightBlockWidth = self::QR_CELL_WIDTH * 2;
+            $leftBlockWidth = $pageWidth - $rightBlockWidth;
+        } elseif (count($qrs) === 1) {
             // Si hay QR, usar layout de 80% / 20%
             $leftBlockWidth = $pageWidth * 0.8;
             $rightBlockWidth = $pageWidth * 0.2;
@@ -503,7 +578,7 @@ abstract class PDFDocument extends PDFCore
         $startY = $this->pdf->y;
         $startX = $this->pdf->ez['leftMargin'];
 
-        // --- BLOQUE IZQUIERDO (80%) ---
+        // --- BLOQUE IZQUIERDO (80% con una imagen) ---
         $this->pdf->saveState();
         $this->pdf->ezSetY($startY);
         $headerData = [
@@ -526,7 +601,7 @@ abstract class PDFDocument extends PDFCore
             'width' => $leftBlockWidth
         ]);
 
-        // Línea divisoria solo del 80%
+        // Línea divisoria solo del bloque izquierdo
         $lineY = $this->pdf->y;
         $this->pdf->setStrokeColor(0, 0, 0);
         $this->pdf->line($startX, $lineY - 8, $startX + $leftBlockWidth, $lineY - 8);
@@ -574,8 +649,12 @@ abstract class PDFDocument extends PDFCore
         $this->pdf->ezText('');
         $this->pdf->restoreState();
 
-        // --- BLOQUE DERECHO (20%) ---
-        $this->renderQRimage($qrImage, $qrTitle, $qrSubtitle, $startX, $startY, $leftBlockWidth, $rightBlockWidth);
+        // --- BLOQUE DERECHO (20% con una imagen) ---
+        if (count($qrs) > 1) {
+            $this->renderQRs($qrs, $startY, 2);
+        } elseif (count($qrs) === 1) {
+            $this->renderQRimage($qrs[0]['image'], $qrs[0]['title'], $qrs[0]['subtitle'], $startX, $startY, $leftBlockWidth, $rightBlockWidth);
+        }
 
         // Si hay dirección de envío, insertarla después
         if (!empty($model->idcontactoenv) && ($model->idcontactoenv != $model->idcontactofact || !empty($model->codtrans))) {
@@ -764,6 +843,17 @@ abstract class PDFDocument extends PDFCore
         }
     }
 
+    /**
+     * Pinta una imagen de un plugin (QR, firma...) centrada en el bloque derecho, con su título y su subtítulo.
+     *
+     * @param ?string $qrImage Ruta de un archivo o imagen en base64 (data:image/...).
+     * @param ?string $qrTitle Texto de encima.
+     * @param ?string $qrSubtitle Texto de debajo.
+     * @param float $startX Borde izquierdo del bloque izquierdo.
+     * @param float $startY Borde superior.
+     * @param float $leftBlockWidth Ancho del bloque izquierdo.
+     * @param float $rightBlockWidth Ancho del bloque derecho.
+     */
     protected function renderQRimage(?string $qrImage, ?string $qrTitle, ?string $qrSubtitle, float $startX, float $startY, float $leftBlockWidth, float $rightBlockWidth): void
     {
         if (empty($qrImage)) {
@@ -773,8 +863,8 @@ abstract class PDFDocument extends PDFCore
         // Definir espacio disponible para el QR
         $availableWidth = $rightBlockWidth - 10;
 
-        // Tamaño fijo de 110 puntos, mínimo para que tenga 3x3cm
-        $qrSize = 110;
+        // Tamaño fijo, mínimo para que tenga 3x3cm
+        $qrSize = self::QR_SIZE;
 
         // Calcular posición para centrar el QR horizontalmente en el espacio disponible
         $qrX = $startX + $leftBlockWidth + 10 + ($availableWidth - $qrSize) / 2; // Centrar el QR
@@ -836,11 +926,58 @@ abstract class PDFDocument extends PDFCore
             return;
         }
 
-        $this->renderQRtext($qrTitle, $qrX, $qrY, $qrSize);
-        $this->renderQRtext($qrSubtitle, $qrX, $qrY, $qrSize, false);
+        // los textos no pueden salirse del bloque, porque al lado puede haber otra imagen
+        $maxWidth = max($availableWidth, $qrSize);
+        $this->renderQRtext($qrTitle, $qrX, $qrY, $qrSize, true, $maxWidth);
+        $this->renderQRtext($qrSubtitle, $qrX, $qrY, $qrSize, false, $maxWidth);
     }
 
-    protected function renderQRtext(?string $qrTitle, float $qrX, float $qrY, float $qrSize, bool $title = true): void
+    /**
+     * Pinta varias imágenes de los plugins una al lado de otra, pegadas al margen derecho y todas con el mismo tamaño.
+     * Las filas que no caben en la página pasan a la siguiente. Deja la posición Y debajo de la última fila.
+     *
+     * @param array<int, array{image: string, title: ?string, subtitle: ?string}> $qrs Las de collectQRs().
+     * @param float $startY Borde superior de la primera fila.
+     * @param int $perRow Número máximo de imágenes por fila.
+     */
+    protected function renderQRs(array $qrs, float $startY, int $perRow): void
+    {
+        $rightX = $this->pdf->ez['pageWidth'] - $this->pdf->ez['rightMargin'];
+        $startX = $rightX - min(count($qrs), $perRow) * self::QR_CELL_WIDTH;
+
+        foreach (array_chunk($qrs, $perRow) as $row) {
+            // alto de la fila: la imagen y el subtítulo más largo
+            $lines = 0;
+            foreach ($row as $qr) {
+                $lines = max($lines, count($this->splitQRtext($qr['subtitle'] ?? '', self::QR_SIZE)));
+            }
+            $height = self::QR_SIZE + 20 + $lines * (self::FONT_SIZE + 2);
+
+            if ($startY - $height < $this->pdf->ez['bottomMargin']) {
+                $this->pdf->ezNewPage();
+                $startY = $this->pdf->y;
+            }
+
+            foreach ($row as $num => $qr) {
+                $this->renderQRimage($qr['image'], $qr['title'], $qr['subtitle'], $startX, $startY, $num * self::QR_CELL_WIDTH, self::QR_CELL_WIDTH);
+            }
+
+            $this->pdf->y = min($this->pdf->y, $startY - $height);
+            $startY = $this->pdf->y;
+        }
+    }
+
+    /**
+     * Pinta el título o el subtítulo de una imagen, centrado respecto a ella y partido en líneas si no cabe.
+     *
+     * @param ?string $qrTitle Texto.
+     * @param float $qrX Borde izquierdo de la imagen.
+     * @param float $qrY Borde superior de la imagen.
+     * @param float $qrSize Lado de la imagen.
+     * @param bool $title True si va encima de la imagen, false si va debajo.
+     * @param ?float $maxWidth Ancho máximo del texto. Si es null, solo lo limita el margen derecho.
+     */
+    protected function renderQRtext(?string $qrTitle, float $qrX, float $qrY, float $qrSize, bool $title = true, ?float $maxWidth = null): void
     {
         if (empty($qrTitle)) {
             return;
@@ -858,7 +995,7 @@ abstract class PDFDocument extends PDFCore
 
         // Calcular el ancho disponible para el texto (desde el inicio del QR hasta el margen derecho)
         $pageRightMargin = $this->pdf->ez['pageWidth'] - $this->pdf->ez['rightMargin'];
-        $availableTextWidth = $pageRightMargin - $qrX;
+        $availableTextWidth = min($pageRightMargin - $qrX, $maxWidth ?? INF);
 
         // Estimar el ancho del texto
         $textWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $qrTitle);
@@ -871,75 +1008,7 @@ abstract class PDFDocument extends PDFCore
             $newY = $textY - self::FONT_SIZE - 10; // Altura del texto + margen
         } else {
             // El texto es demasiado ancho, necesitamos dividirlo en líneas
-            $words = explode(' ', $qrTitle);
-            $lines = [];
-            $currentLine = '';
-
-            // Si no hay espacios en el texto (es una sola "palabra"), dividir por caracteres
-            if (count($words) === 1) {
-                $text = $qrTitle;
-                $currentLine = '';
-
-                foreach (mb_str_split($text) as $char) {
-                    $testLine = $currentLine . $char;
-                    $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
-
-                    if ($testWidth <= $availableTextWidth) {
-                        $currentLine = $testLine;
-                    } else {
-                        if (!empty($currentLine)) {
-                            $lines[] = $currentLine;
-                            $currentLine = $char;
-                        } else {
-                            // Si un solo carácter no cabe, lo añadimos anyway
-                            $lines[] = $char;
-                        }
-                    }
-                }
-
-                // Añadir la última línea si no está vacía
-                if (!empty($currentLine)) {
-                    $lines[] = $currentLine;
-                }
-            } else {
-                // Hay espacios, dividir por palabras como antes
-                foreach ($words as $word) {
-                    $testLine = empty($currentLine) ? $word : $currentLine . ' ' . $word;
-                    $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
-
-                    if ($testWidth <= $availableTextWidth) {
-                        $currentLine = $testLine;
-                    } else {
-                        if (!empty($currentLine)) {
-                            $lines[] = $currentLine;
-                            $currentLine = $word;
-                        } else {
-                            // La palabra sola es demasiado larga, dividir por caracteres
-                            $currentLine = '';
-                            foreach (mb_str_split($word) as $char) {
-                                $testLine = $currentLine . $char;
-                                $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
-
-                                if ($testWidth <= $availableTextWidth) {
-                                    $currentLine = $testLine;
-                                } else {
-                                    if (!empty($currentLine)) {
-                                        $lines[] = $currentLine;
-                                        $currentLine = $char;
-                                    } else {
-                                        $lines[] = $char;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Añadir la última línea si no está vacía
-                if (!empty($currentLine)) {
-                    $lines[] = $currentLine;
-                }
-            }
+            $lines = $this->splitQRtext($qrTitle, $availableTextWidth);
 
             // Renderizar las líneas centradas
             $lineHeight = self::FONT_SIZE + 2; // Espaciado entre líneas
@@ -956,5 +1025,89 @@ abstract class PDFDocument extends PDFCore
         if ($newY < $this->pdf->y) {
             $this->pdf->y = $newY;
         }
+    }
+
+    /**
+     * Parte un texto en las líneas necesarias para que ninguna supere el ancho indicado. Parte por palabras y, si una
+     * palabra no cabe entera, por caracteres.
+     *
+     * @return string[] Vacío si no hay texto.
+     */
+    protected function splitQRtext(string $text, float $maxWidth): array
+    {
+        if ($text === '') {
+            return [];
+        }
+
+        $words = explode(' ', $text);
+        $lines = [];
+        $currentLine = '';
+
+        // Si no hay espacios en el texto (es una sola "palabra"), dividir por caracteres
+        if (count($words) === 1) {
+            $currentLine = '';
+
+            foreach (mb_str_split($text) as $char) {
+                $testLine = $currentLine . $char;
+                $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
+
+                if ($testWidth <= $maxWidth) {
+                    $currentLine = $testLine;
+                } else {
+                    if (!empty($currentLine)) {
+                        $lines[] = $currentLine;
+                        $currentLine = $char;
+                    } else {
+                        // Si un solo carácter no cabe, lo añadimos anyway
+                        $lines[] = $char;
+                    }
+                }
+            }
+
+            // Añadir la última línea si no está vacía
+            if (!empty($currentLine)) {
+                $lines[] = $currentLine;
+            }
+        } else {
+            // Hay espacios, dividir por palabras como antes
+            foreach ($words as $word) {
+                $testLine = empty($currentLine) ? $word : $currentLine . ' ' . $word;
+                $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
+
+                if ($testWidth <= $maxWidth) {
+                    $currentLine = $testLine;
+                } else {
+                    if (!empty($currentLine)) {
+                        $lines[] = $currentLine;
+                        $currentLine = $word;
+                    } else {
+                        // La palabra sola es demasiado larga, dividir por caracteres
+                        $currentLine = '';
+                        foreach (mb_str_split($word) as $char) {
+                            $testLine = $currentLine . $char;
+                            $testWidth = $this->pdf->getTextWidth(self::FONT_SIZE, $testLine);
+
+                            if ($testWidth <= $maxWidth) {
+                                $currentLine = $testLine;
+                            } else {
+                                if (!empty($currentLine)) {
+                                    $lines[] = $currentLine;
+                                    $currentLine = $char;
+                                } else {
+                                    $lines[] = $char;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Añadir la última línea si no está vacía
+            if (!empty($currentLine)) {
+                $lines[] = $currentLine;
+            }
+        }
+
+        return $lines;
     }
 }
