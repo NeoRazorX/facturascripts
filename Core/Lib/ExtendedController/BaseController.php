@@ -411,8 +411,9 @@ abstract class BaseController extends Controller
                     continue;
                 }
 
-                // ¿error?
+                // ¿error? se deshace todo, así que no hay ninguna fila borrada
                 $this->dataBase->rollback();
+                $numDeletes = 0;
                 break;
             }
 
