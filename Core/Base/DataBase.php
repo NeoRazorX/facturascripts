@@ -24,6 +24,7 @@ use FacturaScripts\Core\Base\DataBase\MysqlEngine;
 use FacturaScripts\Core\Base\DataBase\PostgresqlEngine;
 use FacturaScripts\Core\KernelException;
 use FacturaScripts\Core\Tools;
+use Throwable;
 
 /**
  * Generic class of access to the database, either MySQL or PostgreSQL.
@@ -34,6 +35,13 @@ use FacturaScripts\Core\Tools;
 final class DataBase
 {
     const CHANNEL = 'database';
+
+    /**
+     * Tareas pendientes de que se confirme la transacción abierta.
+     *
+     * @var callable[]
+     */
+    private static $afterCommit = [];
 
     /**
      * Link to the database engine selected in the configuration.
@@ -92,6 +100,20 @@ final class DataBase
     }
 
     /**
+     * Ejecuta la tarea cuando se confirme la transacción abierta, o en el momento si no hay ninguna.
+     * Si la transacción se deshace, la tarea se descarta. Es para lo que no se puede deshacer, como borrar ficheros.
+     */
+    public function afterCommit(callable $task): void
+    {
+        if ($this->inTransaction()) {
+            self::$afterCommit[] = $task;
+            return;
+        }
+
+        $this->runTask($task);
+    }
+
+    /**
      * Start a transaction in the database.
      *
      * @return bool
@@ -103,6 +125,9 @@ final class DataBase
         }
 
         self::$miniLog->debug('Begin Transaction');
+
+        // si la anterior terminó sin pasar por commit() ni rollback(), sus tareas no valen para esta
+        self::$afterCommit = [];
 
         return self::$engine->beginTransaction(self::$link);
     }
@@ -151,9 +176,21 @@ final class DataBase
      */
     public function commit(): bool
     {
+        // si la transacción ya no está abierta, o ha fallado (PostgreSQL da por bueno su COMMIT, pero la deshace),
+        // no se confirma nada de lo que quedó pendiente
+        $discard = false === $this->inTransaction() || self::$engine->isAborted(self::$link);
         $result = self::$engine->commit(self::$link);
+
+        // vaciamos la lista antes de ejecutar, porque una tarea puede abrir su propia transacción
+        $tasks = self::$afterCommit;
+        self::$afterCommit = [];
+
         if ($result) {
             self::$miniLog->debug('Commit Transaction');
+
+            foreach ($discard ? [] : $tasks as $task) {
+                $this->runTask($task);
+            }
         }
 
         return $result;
@@ -405,6 +442,7 @@ final class DataBase
     public function rollback(): bool
     {
         self::$miniLog->debug('Rollback Transaction');
+        self::$afterCommit = [];
         return self::$engine->rollback(self::$link);
     }
 
@@ -549,5 +587,15 @@ final class DataBase
     public function version(): string
     {
         return $this->connected() ? self::$engine->version(self::$link) : '';
+    }
+
+    private function runTask(callable $task): void
+    {
+        // la transacción ya está confirmada: un fallo no puede deshacerla ni dejar sin ejecutar las demás
+        try {
+            $task();
+        } catch (Throwable $exception) {
+            Tools::log()->error($exception->getMessage());
+        }
     }
 }

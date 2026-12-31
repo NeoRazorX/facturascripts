@@ -25,6 +25,7 @@ use FacturaScripts\Core\Template\ModelClass;
 use FacturaScripts\Core\Template\ModelTrait;
 use FacturaScripts\Core\Tools;
 use FacturaScripts\Core\UploadedFile;
+use FacturaScripts\Core\Where;
 use finfo;
 
 /**
@@ -268,6 +269,29 @@ class AttachedFile extends ModelClass
         }
     }
 
+    protected function onDelete(): void
+    {
+        // el archivo no se puede recuperar, así que solo lo eliminamos cuando el borrado está confirmado.
+        // Copiamos los valores, porque para entonces este objeto puede estar cargado con otro registro
+        $fullPath = $this->getFullPath();
+        $path = $this->path;
+        $where = [Where::eq('idfile', $this->idfile), Where::eq('path', $path)];
+        static::db()->afterCommit(function () use ($fullPath, $path, $where) {
+            // si en la misma transacción se ha vuelto a crear este registro, el archivo es el suyo
+            if (static::count($where) > 0) {
+                return;
+            }
+
+            if (file_exists($fullPath) && $this->isInsideMyFiles($fullPath) && false === @unlink($fullPath)) {
+                Tools::log()->warning('cant-delete-file', ['%fileName%' => $path]);
+            }
+
+            Cache::delete(self::STORAGE_USED_KEY);
+        });
+
+        parent::onDelete();
+    }
+
     protected function onDeleteBefore(): bool
     {
         // eliminamos las relaciones con los productos
@@ -275,10 +299,9 @@ class AttachedFile extends ModelClass
             $productoImage->delete();
         }
 
-        // eliminamos el archivo, solo si está dentro de MyFiles. Lo dejamos para el final
-        // porque es lo único que no se puede deshacer si algo impide la eliminación
+        // si no vamos a poder eliminar el archivo, no eliminamos el registro
         $fullPath = $this->getFullPath();
-        if (file_exists($fullPath) && $this->isInsideMyFiles($fullPath) && false === unlink($fullPath)) {
+        if (file_exists($fullPath) && $this->isInsideMyFiles($fullPath) && false === is_writable(dirname($fullPath))) {
             Tools::log()->warning('cant-delete-file', ['%fileName%' => $this->path]);
             return false;
         }
