@@ -172,7 +172,7 @@ abstract class ListBusinessDocument extends ListController
             ->addOrderBy(['numproveedor'], 'numsupplier')
             ->addOrderBy(['codproveedor'], 'supplier-code')
             ->addOrderBy(['total'], 'total')
-            ->addSearchFields(['cifnif', 'codigo', 'nombre', 'numproveedor', 'observaciones']);
+            ->addSearchFields(['cifnif', 'codigo', 'nombre', 'numproveedor', 'observaciones', 'observacionespriv']);
 
         // filtros
         $this->addCommonViewFilters($viewName, $modelName);
@@ -193,7 +193,7 @@ abstract class ListBusinessDocument extends ListController
             ->addOrderBy([$this->tableColToNumber('numero')], 'number')
             ->addOrderBy(['numero2'], 'number2')
             ->addOrderBy(['total'], 'total')
-            ->addSearchFields(['cifnif', 'codigo', 'codigoenv', 'nombrecliente', 'numero2', 'observaciones']);
+            ->addSearchFields(['cifnif', 'codigo', 'codigoenv', 'nombrecliente', 'numero2', 'observaciones', 'observacionespriv']);
 
         // filtros
         $this->addCommonViewFilters($viewName, $modelName);

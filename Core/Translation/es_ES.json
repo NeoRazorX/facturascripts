@@ -1584,6 +1584,8 @@
     "priority": "Prioridad",
     "private": "Privado",
     "private-key": "Clave privada",
+    "private-observations": "Observaciones privadas",
+    "private-observations-placeholder": "Observaciones internas de este documento: no se imprimen ni se copian a otros documentos",
     "process": "Proceso",
     "processing": "Procesando",
     "product": "Producto",

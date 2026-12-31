@@ -65,69 +65,72 @@
         <column name="observations" order="200">
             <widget type="textarea" fieldname="observaciones"/>
         </column>
-        <column name="status" display="right" order="210">
+        <column name="private-observations" display="none" order="210">
+            <widget type="textarea" fieldname="observacionespriv"/>
+        </column>
+        <column name="status" display="right" order="220">
             <widget type="autocomplete" fieldname="idestado">
                 <values source="estados_documentos" fieldcode="idestado" fieldtitle="nombre"/>
             </widget>
         </column>
-        <column name="number-attachments" display="none" order="215">
+        <column name="number-attachments" display="none" order="225">
             <widget type="number" fieldname="numdocs" decimal="0"/>
         </column>
-        <column name="email-sent" display="none" order="220">
+        <column name="email-sent" display="none" order="230">
             <widget type="checkbox" fieldname="femail"/>
         </column>
-        <column name="payment-method" display="none" order="225">
+        <column name="payment-method" display="none" order="235">
             <widget type="select" fieldname="codpago">
                 <values source="formaspago" fieldcode="codpago" fieldtitle="descripcion"/>
             </widget>
         </column>
-        <column name="subtotal" display="none" order="230">
+        <column name="subtotal" display="none" order="240">
             <widget type="money" fieldname="netosindto"/>
         </column>
-        <column name="global-dto" display="none" order="240">
+        <column name="global-dto" display="none" order="250">
             <widget type="percentage" fieldname="dtopor1"/>
         </column>
-        <column name="global-dto-2" display="none" order="250">
+        <column name="global-dto-2" display="none" order="260">
             <widget type="percentage" fieldname="dtopor2"/>
         </column>
-        <column name="net" display="none" order="260">
+        <column name="net" display="none" order="270">
             <widget type="money" fieldname="neto"/>
         </column>
-        <column name="taxes" display="none" order="270">
+        <column name="taxes" display="none" order="280">
             <widget type="money" fieldname="totaliva"/>
         </column>
-        <column name="surcharge" display="none" order="280">
+        <column name="surcharge" display="none" order="290">
             <widget type="money" fieldname="totalrecargo"/>
         </column>
-        <column name="retention" display="none" order="290">
+        <column name="retention" display="none" order="300">
             <widget type="percentage" fieldname="irpf"/>
         </column>
-        <column name="retentions" display="none" order="300">
+        <column name="retentions" display="none" order="310">
             <widget type="money" fieldname="totalirpf"/>
         </column>
-        <column name="supplied-amount" display="none" order="310">
+        <column name="supplied-amount" display="none" order="320">
             <widget type="money" fieldname="totalsuplidos"/>
         </column>
-        <column name="total" display="right" order="320">
+        <column name="total" display="right" order="330">
             <widget type="money" fieldname="total">
                 <option color="danger">lt:0</option>
             </widget>
         </column>
-        <column name="currency" display="none" order="330">
+        <column name="currency" display="none" order="340">
             <widget type="select" fieldname="coddivisa">
                 <values source="divisas" fieldcode="coddivisa" fieldtitle="coddivisa"/>
             </widget>
         </column>
-        <column name="conversion-rate" display="none" order="340">
+        <column name="conversion-rate" display="none" order="350">
             <widget type="number" fieldname="tasaconv"/>
         </column>
-        <column name="totaleuros" display="none" order="350">
+        <column name="totaleuros" display="none" order="360">
             <widget type="money" fieldname="totaleuros"/>
         </column>
-        <column name="date" display="right" order="360">
+        <column name="date" display="right" order="370">
             <widget type="date" fieldname="fecha"/>
         </column>
-        <column name="hour" display="none" order="370">
+        <column name="hour" display="none" order="380">
             <widget type="time" fieldname="hora"/>
         </column>
     </columns>

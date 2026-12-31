@@ -1,7 +1,7 @@
 <?php
 /**
  * This file is part of FacturaScripts
- * Copyright (C) 2021-2024 Carlos Garcia Gomez <carlos@facturascripts.com>
+ * Copyright (C) 2021-2026 Carlos Garcia Gomez <carlos@facturascripts.com>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as
@@ -53,6 +53,7 @@ class SalesFooterHTML
         $model->dtopor1 = isset($formData['dtopor1']) ? (float)$formData['dtopor1'] : $model->dtopor1;
         $model->dtopor2 = isset($formData['dtopor2']) ? (float)$formData['dtopor2'] : $model->dtopor2;
         $model->observaciones = $formData['observaciones'] ?? $model->observaciones;
+        $model->observacionespriv = $formData['observacionespriv'] ?? $model->observacionespriv;
 
         // mods
         foreach (self::$mods as $mod) {
@@ -100,6 +101,9 @@ class SalesFooterHTML
             . self::renderField($model, 'totalcoste')
             . self::renderField($model, 'totalbeneficio')
             . self::renderField($model, 'total')
+            . '</div>'
+            . '<div class="row g-2">'
+            . self::renderField($model, 'observacionespriv')
             . '</div>'
             . '<div class="row g-2">'
             . '<div class="col-auto">'
@@ -204,6 +208,9 @@ class SalesFooterHTML
 
             case 'observaciones':
                 return self::observaciones($model);
+
+            case 'observacionespriv':
+                return self::observacionespriv($model);
 
             case 'total':
                 return self::column($model, 'total', 'total');

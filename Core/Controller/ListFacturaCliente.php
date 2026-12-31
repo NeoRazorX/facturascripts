@@ -119,7 +119,7 @@ class ListFacturaCliente extends ListBusinessDocument
     protected function createViewRefunds(string $viewName = 'ListFacturaCliente-rect'): void
     {
         $this->addView($viewName, 'FacturaCliente', 'refunds', 'fa-solid fa-share-square')
-            ->addSearchFields(['codigo', 'codigorect', 'numero2', 'observaciones'])
+            ->addSearchFields(['codigo', 'codigorect', 'numero2', 'observaciones', 'observacionespriv'])
             ->addOrderBy(['fecha', 'idfactura'], 'date', 2)
             ->addOrderBy(['total'], 'total')
             ->disableColumn('original', false)

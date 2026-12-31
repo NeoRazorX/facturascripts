@@ -584,6 +584,28 @@ trait CommonSalesPurchases
             . '</div></div>';
     }
 
+    /**
+     * Devuelve el campo de observaciones privadas, editable solamente si el documento lo es.
+     *
+     * @param BusinessDocument $model
+     *
+     * @return string
+     */
+    protected static function observacionespriv(BusinessDocument $model): string
+    {
+        $attributes = $model->editable ? 'name="observacionespriv"' : 'disabled';
+        $rows = 1;
+        foreach (explode("\n", $model->observacionespriv ?? '') as $desLine) {
+            $rows += mb_strlen($desLine) < 140 ? 1 : ceil(mb_strlen($desLine) / 140);
+        }
+
+        return '<div class="col-sm-12"><div class="mb-2">'
+            . '<i class="fa-solid fa-lock fa-fw" aria-hidden="true"></i> ' . Tools::trans('private-observations')
+            . '<textarea ' . $attributes . ' class="form-control" placeholder="' . Tools::trans('private-observations-placeholder')
+            . '" rows="' . $rows . '">' . Tools::noHtml($model->observacionespriv) . '</textarea>'
+            . '</div></div>';
+    }
+
     protected static function operacion(BusinessDocument $model): string
     {
         $operations = $model instanceof PurchaseDocument
