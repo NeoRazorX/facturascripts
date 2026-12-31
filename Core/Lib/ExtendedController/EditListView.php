@@ -104,7 +104,7 @@ class EditListView extends BaseView
     public function loadData($code = '', $where = [], $order = [], $offset = -1, $limit = -1)
     {
         if ($limit < 0) {
-            $limit = (int)Tools::settings('default', 'item_limit', 50);
+            $limit = (int)$this->settings['itemLimit'];
         }
 
         $this->offset = $offset < 0 ? $this->offset : $offset;
