@@ -30,6 +30,30 @@ use FacturaScripts\Core\Tools;
 class CodePatterns
 {
     /**
+     * Patrones registrados por los plugins: clave => función que devuelve el valor.
+     *
+     * @var callable[]
+     */
+    protected static $patterns = [];
+
+    /**
+     * Registra un patrón adicional. Se debe llamar desde el init() del plugin.
+     * La función recibe ($model, $options) y solo se ejecuta si el patrón aparece en el texto.
+     * El modelo puede ser de cualquier clase, así que la función debe comprobarlo.
+     * Los patrones del core no se pueden reemplazar. Si la clave ya está registrada, se usa la última.
+     * Ejemplo: CodePatterns::addPattern('{CLIENTE}', fn($model, $options) => $model->nombrecliente ?? '');
+     *
+     * @param string $key clave del patrón, con las llaves incluidas
+     * @param callable $resolver
+     *
+     * @return void
+     */
+    public static function addPattern(string $key, callable $resolver): void
+    {
+        self::$patterns[$key] = $resolver;
+    }
+
+    /**
      * Transform a text according to patterns and indicated format.
      * The options parameter can contain the name of the field to use for each pattern.
      * If not reported, field names will be used by default.
@@ -61,8 +85,8 @@ class CodePatterns
         // El separador | sirve para aplicar filtros. Usaremos solamente la primera parte para transformar
         $parts = explode('|', $text);
 
-        // transformación
-        $result = strtr($parts[0], [
+        // patrones del core
+        $values = [
             '{FECHA}' => Tools::date($fecha),
             '{HORA}' => Tools::hour($hora),
             '{FECHAHORA}' => Tools::dateTime($fecha . ' ' . $hora),
@@ -77,7 +101,17 @@ class CodePatterns
             '{0NUM}' => str_pad($numero, $long, '0', STR_PAD_LEFT),
             '{0SERIE}' => str_pad($serie, 2, '0', STR_PAD_LEFT),
             '{NOMBREMES}' => Tools::trans(strtolower(date('F', strtotime($fecha))))
-        ]);
+        ];
+
+        // añadimos los patrones de los plugins que aparecen en el texto, sin reemplazar los del core
+        foreach (self::$patterns as $key => $resolver) {
+            if (false === isset($values[$key]) && str_contains($parts[0], $key)) {
+                $values[$key] = (string)$resolver($model, $options);
+            }
+        }
+
+        // transformación
+        $result = strtr($parts[0], $values);
 
         // si hay filtros, los aplicamos ahora
         return count($parts) > 1 ? static::format($result, $parts[1]) : $result;

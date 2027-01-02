@@ -164,4 +164,68 @@ final class CodePatternsTest extends TestCase
         ]);
         $this->assertEquals('J999-03-04-2021', $code, 'different-code');
     }
+
+    public function testAddPattern(): void
+    {
+        CodePatterns::addPattern('{TEST_ADD}', function ($model, $options) {
+            return $model->codserie . $options['long'];
+        });
+
+        $order = new PedidoCliente();
+        $order->codserie = 'B';
+        $order->numero = '5';
+
+        $code = CodePatterns::trans('{TEST_ADD}-{0NUM}', $order, ['long' => 3]);
+        $this->assertEquals('B3-005', $code, 'different-code');
+    }
+
+    public function testAddPatternWithFilter(): void
+    {
+        CodePatterns::addPattern('{TEST_FILTER}', fn() => 'abc');
+
+        $order = new PedidoCliente();
+        $order->numero = '5';
+
+        $code = CodePatterns::trans('{TEST_FILTER}{NUM}|M', $order);
+        $this->assertEquals('ABC5', $code, 'upper-fail');
+    }
+
+    public function testAddPatternCanNotReplaceCore(): void
+    {
+        CodePatterns::addPattern('{NUM}', fn() => 'replaced');
+
+        $order = new PedidoCliente();
+        $order->numero = '5';
+
+        $this->assertEquals('5', CodePatterns::trans('{NUM}', $order), 'core-pattern-replaced');
+    }
+
+    public function testAddPatternOnlyRunsWhenUsed(): void
+    {
+        $calls = 0;
+        CodePatterns::addPattern('{TEST_CALLS}', function () use (&$calls) {
+            $calls++;
+            return 'x';
+        });
+
+        $order = new PedidoCliente();
+        $order->numero = '5';
+
+        CodePatterns::trans('{NUM}', $order);
+        $this->assertEquals(0, $calls, 'resolver-executed-without-pattern');
+
+        CodePatterns::trans('{TEST_CALLS}{NUM}', $order);
+        $this->assertEquals(1, $calls, 'resolver-not-executed');
+    }
+
+    public function testAddPatternValueIsNotTransformed(): void
+    {
+        CodePatterns::addPattern('{TEST_VALUE}', fn() => 'a{NUM}b');
+
+        $order = new PedidoCliente();
+        $order->numero = '5';
+
+        $code = CodePatterns::trans('{TEST_VALUE}-{NUM}', $order);
+        $this->assertEquals('a{NUM}b-5', $code, 'value-transformed');
+    }
 }
